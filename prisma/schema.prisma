@@ -1,0 +1,431 @@
+// Ali Sapna Fabrics — weaving / trading ledger system
+//
+// CONVENTIONS USED THROUGHOUT THIS SCHEMA
+//
+// 1. MONEY is always stored as an integer number of PAISA (1 Rs = 100 paisa).
+//    Field names end in `Paisa`. Never store money as Float — rounding drift in
+//    a ledger is unacceptable. Convert at the UI edge only (see src/lib/money.ts).
+//
+// 2. METERS are stored as Float. Fabric length is a measured quantity, not a
+//    legally-exact figure, so float precision is fine here.
+//
+// 3. SOFT DELETE: every user-editable record has `deletedAt`. Nothing that has
+//    touched a balance is ever physically removed. All queries must filter on
+//    `deletedAt: null`.
+//
+// 4. LEDGER SIGN CONVENTION (identical for Party, Weaving and Broker):
+//       balance = SUM(debitPaisa) - SUM(creditPaisa)
+//       balance > 0  =>  THEY OWE US        (shown green)
+//       balance < 0  =>  WE OWE THEM        (shown red)
+//
+// 5. STRING ENUMS: values are stored as String rather than a native DB enum so
+//    the schema is portable between SQLite (development) and PostgreSQL
+//    (production) without modification. The permitted values for each field are
+//    listed in the comment above it and enforced in TypeScript (src/lib/enums.ts).
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  // DEV: sqlite. To deploy on PostgreSQL, change provider to "postgresql" and
+  // swap the adapter in prisma.config.ts + src/lib/db.ts for @prisma/adapter-pg.
+  // No other schema change is required — this schema deliberately avoids
+  // provider-specific types. The connection URL lives in prisma.config.ts,
+  // which is where Prisma 7 expects it.
+  provider = "sqlite"
+}
+
+// ---------------------------------------------------------------------------
+// AUTH — single owner account
+// ---------------------------------------------------------------------------
+
+model User {
+  id           String   @id @default(cuid())
+  username     String   @unique
+  passwordHash String
+  displayName  String
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  auditLogs AuditLog[]
+}
+
+// ---------------------------------------------------------------------------
+// BUSINESS SETTINGS — letterhead + default rates, single row (id = "singleton")
+// ---------------------------------------------------------------------------
+
+model Settings {
+  id String @id @default("singleton")
+
+  // Pakki Parchi letterhead
+  businessName    String @default("ALI SAPNA FABRICS")
+  businessAddress String @default("")
+  businessPhone   String @default("")
+  businessEmail   String @default("")
+
+  // Default deal rules. Snapshotted onto each deal at settlement so that
+  // changing these later never rewrites history.
+  commissionPercent      Float @default(1.0) // % of net meter value
+  checkryPaisaPerMeter   Int   @default(2)   // Rs 0.015/m -> 1.5 paisa, see NOTE
+  settlementCycleDays    Int   @default(15)
+  reminderFlagDays       Int   @default(7)
+
+  updatedAt DateTime @updatedAt
+}
+
+// NOTE on checkryPaisaPerMeter: the agreed rate is Rs 0.015 per meter = 1.5
+// paisa per meter, which is not a whole number of paisa. The rate is therefore
+// held in THOUSANDTHS of a paisa in application code (see src/lib/rates.ts) and
+// this column stores the rounded display value only. Actual charge is computed
+// as round(dispatchMeters * 1.5) paisa.
+
+// ---------------------------------------------------------------------------
+// MASTER DATA — the three account types that carry a ledger
+// ---------------------------------------------------------------------------
+
+/// A weaving unit (loom owner) that produces fabric for the business.
+model Weaving {
+  id      String  @id @default(cuid())
+  name    String
+  contact String  @default("")
+  address String  @default("")
+  notes   String  @default("")
+
+  /// Fixed amount paid to this weaving per meter of fabric supplied.
+  ratePerMeterPaisa Int @default(0)
+
+  /// Real-world balance carried in when the weaving was first added.
+  /// Positive = weaving owed the business at that point.
+  openingBalancePaisa Int      @default(0)
+  openingBalanceDate  DateTime @default(now())
+
+  isArchived Boolean @default(false)
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  lots          Lot[]
+  ledgerEntries LedgerEntry[]
+  cashbook      CashbookEntry[]
+
+  @@index([deletedAt])
+}
+
+/// A client the business dispatches fabric to.
+model Party {
+  id      String @id @default(cuid())
+  name    String
+  /// Printed on the Pakki Parchi, so kept as free text.
+  address String @default("")
+  phone   String @default("")
+  notes   String @default("")
+
+  openingBalancePaisa Int      @default(0)
+  openingBalanceDate  DateTime @default(now())
+
+  /// null  = status derived automatically (open deal OR non-zero balance)
+  /// true  = force show as active,  false = force show as inactive
+  activeOverride Boolean?
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  deals         Deal[]
+  ledgerEntries LedgerEntry[]
+  cashbook      CashbookEntry[]
+
+  @@index([deletedAt])
+}
+
+/// An agent/broker who receives commission and checkry. Chosen per deal.
+model Broker {
+  id      String @id @default(cuid())
+  name    String
+  phone   String @default("")
+  notes   String @default("")
+
+  openingBalancePaisa Int      @default(0)
+  openingBalanceDate  DateTime @default(now())
+
+  isArchived Boolean @default(false)
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  deals         Deal[]
+  ledgerEntries LedgerEntry[]
+  cashbook      CashbookEntry[]
+
+  @@index([deletedAt])
+}
+
+// ---------------------------------------------------------------------------
+// PRODUCTION — a Lot is one production batch belonging to a weaving
+// ---------------------------------------------------------------------------
+
+model Lot {
+  id        String  @id @default(cuid())
+  weavingId String
+  weaving   Weaving @relation(fields: [weavingId], references: [id])
+
+  /// Auto-generated, unique per weaving, e.g. "L-001".
+  lotNo String
+  date  DateTime @default(now())
+
+  // Raw production inputs as recorded on the floor.
+  warpBags   Float @default(0)
+  warpWeight Float @default(0)
+  weftBags   Float @default(0)
+  weftWeight Float @default(0)
+
+  /// warpBags * warpWeight — stored so historic rows survive formula changes.
+  warpMeters Float @default(0)
+  /// weftBags * weftWeight
+  weftMeters Float @default(0)
+
+  /// FORMULA PENDING — how warpMeters and weftMeters combine into finished
+  /// fabric length has not been supplied by the client yet. Until it is, this
+  /// value is entered by hand. The single place to add the formula is
+  /// `computeReadyMeters()` in src/lib/production.ts — nothing else needs to
+  /// change, because every downstream calculation reads this field.
+  readyMeters Float @default(0)
+
+  notes String @default("")
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  deals Deal[]
+
+  @@unique([weavingId, lotNo])
+  @@index([weavingId, deletedAt])
+}
+
+// ---------------------------------------------------------------------------
+// DEALS — one dispatch from a lot to a party, with its own 15-day cycle
+// ---------------------------------------------------------------------------
+
+model Deal {
+  id String @id @default(cuid())
+
+  /// Globally unique, human-facing, e.g. "D-0001".
+  dealNo String @unique
+
+  lotId String
+  lot   Lot    @relation(fields: [lotId], references: [id])
+
+  partyId String
+  party   Party  @relation(fields: [partyId], references: [id])
+
+  /// Set when commission/checkry are recorded at settlement time.
+  brokerId String?
+  broker   Broker? @relation(fields: [brokerId], references: [id])
+
+  // --- Dispatch (day 0) ---
+  dispatchDate   DateTime
+  dispatchMeters Float
+  ratePaisa      Int // charged to the party, per meter
+
+  /// Day 0 + Settings.settlementCycleDays. Stored so the value is stable even
+  /// if the configured cycle length changes later.
+  dueDate DateTime
+
+  // --- Settlement (~day 15) ---
+  rejectionMeters Float     @default(0)
+  settledAt       DateTime?
+
+  /// Rate snapshots taken at settlement so later rate changes never alter a
+  /// settled deal.
+  commissionPercentUsed    Float? // e.g. 1.0
+  checkryPaisaPerMeterX1000 Int?  // e.g. 1500 = 1.5 paisa/m, see src/lib/rates.ts
+
+  commissionPaisa Int @default(0)
+  checkryPaisa    Int @default(0)
+
+  /// DISPATCHED | SETTLED | CLOSED
+  /// DISPATCHED — goods sent, awaiting rejection figures & full payment
+  /// SETTLED    — rejection/commission/checkry recorded, payment may be partial
+  /// CLOSED     — fully paid, Pakki Parchi issued
+  status String @default("DISPATCHED")
+
+  notes String @default("")
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  pakkiParchi   PakkiParchi?
+  ledgerEntries LedgerEntry[]
+  cashbook      CashbookEntry[]
+
+  @@index([partyId, deletedAt])
+  @@index([status, dueDate])
+  @@index([deletedAt])
+}
+
+// ---------------------------------------------------------------------------
+// PAKKI PARCHI — the final bill, issued once a deal is fully paid
+// ---------------------------------------------------------------------------
+
+model PakkiParchi {
+  id String @id @default(cuid())
+
+  /// Auto-generated, e.g. "PP-0001".
+  parchiNo  String   @unique
+  issueDate DateTime @default(now())
+
+  dealId String @unique
+  deal   Deal   @relation(fields: [dealId], references: [id])
+
+  // Printed values are SNAPSHOTTED at issue time. A bill that has been handed
+  // to a client must never change because a master record was edited later.
+  partyNameSnapshot    String
+  partyAddressSnapshot String
+  weavingNameSnapshot  String
+  lotNoSnapshot        String
+
+  netMeters   Float // dispatchMeters - rejectionMeters
+  ratePaisa   Int
+  amountPaisa Int // round(netMeters * ratePaisa)
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  /// Cash receipts recorded against this bill.
+  cashbook CashbookEntry[]
+}
+
+// ---------------------------------------------------------------------------
+// CASHBOOK — single combined cash position (no cash/bank split)
+// ---------------------------------------------------------------------------
+
+model CashbookEntry {
+  id   String   @id @default(cuid())
+  date DateTime
+
+  /// RECEIPT (money in) | PAYMENT (money out)
+  type String
+
+  /// What the money was for. Permitted values are listed in src/lib/enums.ts
+  /// and are split by `type` — a receipt category cannot be used on a payment.
+  /// Entries created by the deal flow are categorised automatically.
+  category String @default("OTHER_RECEIPT")
+
+  amountPaisa Int
+  narration   String @default("")
+
+  // At most ONE counterparty may be set. When one is, a matching LedgerEntry is
+  // written in the same transaction so the ledger never drifts from the
+  // cashbook. A row with no counterparty is a pure cash movement
+  // (e.g. office expense) and affects only the cash position.
+  partyId   String?
+  party     Party?   @relation(fields: [partyId], references: [id])
+  weavingId String?
+  weaving   Weaving? @relation(fields: [weavingId], references: [id])
+  brokerId  String?
+  broker    Broker?  @relation(fields: [brokerId], references: [id])
+
+  /// Set when this payment relates to a specific deal.
+  dealId String?
+  deal   Deal?   @relation(fields: [dealId], references: [id])
+
+  /// Set when the receipt is against a specific issued bill. Choosing a bill
+  /// determines the party and deal, so the ledger posting cannot land on the
+  /// wrong account.
+  pakkiParchiId String?
+  pakkiParchi   PakkiParchi? @relation(fields: [pakkiParchiId], references: [id])
+
+  /// True for rows the deal flow created itself (advances, settlement and
+  /// closing payments). They are edited from the deal that owns them, not from
+  /// the cashbook, otherwise the deal and its postings would fall out of step.
+  /// A manually entered receipt against a bill is NOT system-generated, even
+  /// though it also carries a dealId.
+  systemGenerated Boolean @default(false)
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  ledgerEntries LedgerEntry[]
+
+  @@index([date, deletedAt])
+  @@index([category, deletedAt])
+  @@index([deletedAt])
+}
+
+// ---------------------------------------------------------------------------
+// LEDGER — one table serving Party, Weaving and Broker accounts
+// ---------------------------------------------------------------------------
+
+model LedgerEntry {
+  id   String   @id @default(cuid())
+  date DateTime
+
+  /// PARTY | WEAVING | BROKER — indicates which FK below is populated.
+  accountType String
+
+  partyId   String?
+  party     Party?   @relation(fields: [partyId], references: [id])
+  weavingId String?
+  weaving   Weaving? @relation(fields: [weavingId], references: [id])
+  brokerId  String?
+  broker    Broker?  @relation(fields: [brokerId], references: [id])
+
+  // Exactly one of these is non-zero. See sign convention at top of file.
+  debitPaisa  Int @default(0)
+  creditPaisa Int @default(0)
+
+  narration String @default("")
+
+  /// OPENING | CASHBOOK | DEAL_DISPATCH | SETTLEMENT | PAKKI_PARCHI | MANUAL
+  /// Entries that are not MANUAL are system-generated from the linked source
+  /// and must be corrected by editing that source, not the ledger row.
+  sourceType String
+
+  cashbookEntryId String?
+  cashbookEntry   CashbookEntry? @relation(fields: [cashbookEntryId], references: [id])
+  dealId          String?
+  deal            Deal?          @relation(fields: [dealId], references: [id])
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  @@index([accountType, date])
+  @@index([partyId, deletedAt])
+  @@index([weavingId, deletedAt])
+  @@index([brokerId, deletedAt])
+}
+
+// ---------------------------------------------------------------------------
+// AUDIT LOG — every create/update/delete on financial data
+// ---------------------------------------------------------------------------
+
+model AuditLog {
+  id String @id @default(cuid())
+
+  entityType String // "Deal", "CashbookEntry", ...
+  entityId   String
+  action     String // CREATE | UPDATE | DELETE | RESTORE
+
+  /// JSON snapshots. Null on CREATE (before) and on DELETE (after).
+  beforeJson String?
+  afterJson  String?
+
+  summary String @default("")
+
+  userId String?
+  user   User?   @relation(fields: [userId], references: [id])
+
+  at DateTime @default(now())
+
+  @@index([entityType, entityId])
+  @@index([at])
+}

@@ -32,6 +32,20 @@ yarn-error.log*
 
 # env files (can opt-in for committing if needed)
 .env*
+!.env.example
+
+# prisma — generated client and the local development database
+/src/generated/
+*.db
+*.db-journal
+*.db-shm
+*.db-wal
+
+# The authorised signature printed on the Pakki Parchi. Kept out of version
+# control deliberately: anyone with the file could put it on a forged document,
+# and git history would retain it even after a delete. Place it manually on each
+# deployment — see the Signature section in the README.
+/public/signature.*
 
 # vercel
 .vercel

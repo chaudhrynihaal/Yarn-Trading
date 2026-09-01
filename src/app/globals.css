@@ -1,26 +1,223 @@
 @import "tailwindcss";
 
+/* Dark mode is driven by a `.dark` class on <html>, applied before first paint
+   by the inline script in the root layout and maintained by ThemeToggle.
+   A class rather than pure `prefers-color-scheme`, because the user can
+   override the system setting from the header. */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* ---------------------------------------------------------------------------
+   DESIGN TOKENS — "Slate & Amber" on white
+   Slate carries structure and text; amber is the single accent, reserved for
+   the active state and primary actions so it keeps its meaning.
+   Financial colours are fixed by convention and never swap:
+     positive/green = owed to us,  negative/red = we owe.
+--------------------------------------------------------------------------- */
+
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --surface: #ffffff;        /* page background */
+  --panel: #ffffff;          /* cards, tables */
+  --panel-raised: #f8fafc;   /* table headers, striped rows, inset areas */
+  --border: #e2e8f0;
+  --border-strong: #cbd5e1;
+
+  --ink: #1c1917;            /* primary text */
+  --ink-muted: #64748b;      /* labels, secondary text */
+  --ink-faint: #94a3b8;      /* placeholders, disabled */
+
+  --primary: #334155;        /* slate — buttons, sidebar */
+  --primary-hover: #1e293b;
+  --primary-ink: #ffffff;
+
+  --accent: #d97706;         /* amber — active nav, focus, primary action */
+  --accent-hover: #b45309;
+  --accent-soft: #fef3c7;
+  --accent-ink: #ffffff;
+
+  --positive: #15803d;       /* they owe us */
+  --positive-soft: #dcfce7;
+  --negative: #b91c1c;       /* we owe them */
+  --negative-soft: #fee2e2;
+
+  --ring: #d97706;
+}
+
+.dark {
+  --surface: #0f172a;
+  --panel: #1e293b;
+  --panel-raised: #273549;
+  --border: #334155;
+  --border-strong: #475569;
+
+  --ink: #f1f5f9;
+  --ink-muted: #94a3b8;
+  --ink-faint: #64748b;
+
+  --primary: #475569;
+  --primary-hover: #64748b;
+  --primary-ink: #f8fafc;
+
+  --accent: #f59e0b;
+  --accent-hover: #fbbf24;
+  --accent-soft: #422006;
+  --accent-ink: #1c1917;
+
+  --positive: #4ade80;
+  --positive-soft: #052e16;
+  --negative: #f87171;
+  --negative-soft: #450a0a;
+
+  --ring: #f59e0b;
 }
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --color-surface: var(--surface);
+  --color-panel: var(--panel);
+  --color-panel-raised: var(--panel-raised);
+  --color-edge: var(--border);
+  --color-edge-strong: var(--border-strong);
+
+  --color-ink: var(--ink);
+  --color-ink-muted: var(--ink-muted);
+  --color-ink-faint: var(--ink-faint);
+
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-primary-ink: var(--primary-ink);
+
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-soft: var(--accent-soft);
+  --color-accent-ink: var(--accent-ink);
+
+  --color-positive: var(--positive);
+  --color-positive-soft: var(--positive-soft);
+  --color-negative: var(--negative);
+  --color-negative-soft: var(--negative-soft);
+
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-mono-stack), ui-monospace, monospace;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+/* ---------------------------------------------------------------------------
+   BASE
+--------------------------------------------------------------------------- */
+
+html {
+  color-scheme: light;
+}
+.dark html,
+html.dark {
+  color-scheme: dark;
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background: var(--surface);
+  color: var(--ink);
+  font-family: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  /* Dense layout: the whole app is designed to show many ledger rows at once. */
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+/* Every figure in this app is compared against the one above it, so all
+   numerics are tabular and monospaced-by-width. */
+.tnum {
+  font-variant-numeric: tabular-nums;
+}
+
+*:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+
+/* Inputs inherit the theme rather than the browser default. */
+input,
+select,
+textarea,
+button {
+  font: inherit;
+  color: inherit;
+}
+
+/* ---------------------------------------------------------------------------
+   PRINT — ledgers, cashbook and the Pakki Parchi.
+   Output is deliberately plain black-on-white: these documents are printed
+   repeatedly on cheap printers, so no backgrounds, no accent colour, no
+   navigation.
+--------------------------------------------------------------------------- */
+
+@media print {
+  :root,
+  .dark {
+    --surface: #ffffff;
+    --panel: #ffffff;
+    --panel-raised: #ffffff;
+    --border: #000000;
+    --border-strong: #000000;
+    --ink: #000000;
+    --ink-muted: #000000;
+    --ink-faint: #000000;
+    --positive: #000000;
+    --negative: #000000;
+    --accent: #000000;
+  }
+
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+    font-size: 11px;
+  }
+
+  /* Anything chrome-like is hidden: sidebar, buttons, filters, toggles. */
+  .no-print {
+    display: none !important;
+  }
+
+  .print-only {
+    display: block !important;
+  }
+
+  /* Give the document the full width of the sheet. */
+  .print-full {
+    margin: 0 !important;
+    padding: 0 !important;
+    max-width: none !important;
+    width: 100% !important;
+  }
+
+  table {
+    page-break-inside: auto;
+    border-collapse: collapse !important;
+  }
+  tr {
+    page-break-inside: avoid;
+    page-break-after: auto;
+  }
+  thead {
+    display: table-header-group; /* repeat headers across pages */
+  }
+  tfoot {
+    display: table-footer-group;
+  }
+
+  a[href]::after {
+    content: ""; /* suppress Chrome's URL footnotes */
+  }
+
+  @page {
+    margin: 12mm;
+  }
+}
+
+.print-only {
+  display: none;
+}
+
+/* Thin scrollbars so dense tables don't lose vertical space. */
+@media (min-width: 768px) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--border-strong) transparent;
+  }
 }
