@@ -77,7 +77,7 @@ export default async function SettingsPage() {
         />
         <div className="p-4">
           <p className="mb-3 text-xs text-ink-muted">
-            Includes all weavings, lots, parties, brokers, deals, bills, cashbook
+            Includes all weavings, lots, parties, deals, bills, cashbook
             entries, ledger rows and the audit trail — soft-deleted records
             included, so nothing is lost. Keep a copy somewhere off this machine.
           </p>

@@ -19,7 +19,7 @@ Sign in with the `OWNER_USERNAME` / `OWNER_PASSWORD` from `.env`.
 Optional sample data to click through:
 
 ```bash
-npm run db:demo        # 2 weavings, 2 parties, 1 broker, 3 deals at 3 stages
+npm run db:demo        # 2 weavings, 2 parties, 3 deals at 3 stages
 npm run db:reset       # wipe everything and start clean
 ```
 
@@ -35,9 +35,11 @@ Meters leave a weaving lot for a party.
 The party is **debited the full dispatch value**. The weaving's meter stock drops.
 
 **2 · Settlement (~day 15)**
-Rejection figures arrive and the broker's charges are recognised.
+Rejection figures arrive and commission/checkry are computed.
 The party is **credited** the value of rejected meters, and those meters go back
-into the weaving's stock. The broker is **credited** commission + checkry.
+into the weaving's stock. Commission and checkry are recorded as plain expense
+figures on the deal — not paid to any tracked counterparty, and not posted to
+any ledger.
 
 - Commission = 1% of net meter value (net meters × deal rate)
 - Checkry = Rs 0.015 per **dispatch** meter
@@ -61,9 +63,9 @@ type — a receipt category cannot be saved on a payment.
 | Receipts | Payments |
 | --- | --- |
 | Against Pakki Parchi | Payment to weaving |
-| Advance against dispatch | Payment to broker |
-| Deal payment | Business expense |
-| Other receipt | Other payment |
+| Advance against dispatch | Business expense |
+| Deal payment | Other payment |
+| Other receipt | |
 
 **Against Pakki Parchi** additionally links the receipt to a specific issued
 bill. Choosing the bill determines the party and the deal, so a receipt against
@@ -99,7 +101,7 @@ balance = openingBalancePaisa + SUM(debitPaisa) − SUM(creditPaisa)
   < 0  we owe them   (payable    — shown red,   "Cr")
 ```
 
-The same convention applies to parties, weavings and brokers alike.
+The same convention applies to parties and weavings alike.
 
 **One file writes ledger rows.** `src/lib/posting.ts` is the only module that
 creates `LedgerEntry` records. Everything else goes through it.
@@ -131,9 +133,9 @@ npm run verify:flow
 ```
 
 Runs the real posting code through a full deal lifecycle on a throwaway
-database and asserts 13 outcomes — party balance after dispatch, commission,
-checkry, broker payable, rejection returning to stock, the weaving credit, cash
-received, and P&L revenue and profit.
+database and asserts 12 outcomes — party balance after dispatch, commission,
+checkry, rejection returning to stock, the weaving credit, cash received, and
+P&L revenue and profit.
 
 **Run this after touching anything in `posting.ts`, `rates.ts` or `money.ts`.**
 It is the difference between a rounding change failing loudly here and failing
@@ -184,6 +186,11 @@ by itself and every downstream calculation picks it up, because they all read
 The rule was given as *"1% of net meters"*, which taken literally yields meters
 rather than money. It is implemented as **1% of the net meter value**. If that
 is wrong, `commissionPaisa()` in `src/lib/rates.ts` is the only place to change.
+
+**Brokers were removed.** Commission and checkry are computed and stored on the
+deal at settlement, but are not paid to any tracked counterparty and are not
+posted to any ledger — they exist purely as figures for the record. There is no
+Broker entity, no Broker Ledger, and no broker selection anywhere in the app.
 
 **3 · Letterhead details.**
 Address, phone and email are blank until entered on the Settings page. They feed

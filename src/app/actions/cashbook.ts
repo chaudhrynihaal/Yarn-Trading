@@ -6,9 +6,9 @@ import { requireUser } from "@/lib/auth";
 import { writeAudit } from "@/lib/audit";
 import { postCashbookToLedger, unpostSource } from "@/lib/posting";
 import {
-  CASHBOOK_CATEGORY_META,
-  CASHBOOK_TYPES,
-  isCashbookCategory,
+  NEW_PARTY,
+  NEW_WEAVING,
+  isCashbookStatus,
   type CashbookCategory,
   type CashbookType,
 } from "@/lib/enums";
@@ -20,6 +20,18 @@ import {
   str,
   type ActionState,
 } from "@/lib/form";
+
+/** An optional due date — blank stays null rather than falling back to today. */
+function optionalDate(form: FormData, key: string, errors: FieldErrors, label: string): Date | null {
+  const raw = str(form, key);
+  if (raw === "") return null;
+  const parsed = new Date(`${raw}T12:00:00`);
+  if (Number.isNaN(parsed.getTime())) {
+    errors.add(key, `${label} is not a valid date.`);
+    return null;
+  }
+  return parsed;
+}
 
 /**
  * Cashbook entries are the generic money-in / money-out record.
@@ -39,72 +51,47 @@ export async function saveCashbookAction(
 
   const id = str(form, "id");
   const entryDate = date(form, "date", errors, "Date");
-  const amountPaisa = money(form, "amount", errors, "Amount", { required: true });
   const narration = str(form, "narration");
-
-  const type = str(form, "type") as CashbookType;
-  if (!CASHBOOK_TYPES.includes(type)) {
-    errors.add("type", "Choose whether this is a receipt or a payment.");
+  const dueDate = optionalDate(form, "dueDate", errors, "Due date");
+  const statusRaw = str(form, "status");
+  if (statusRaw && !isCashbookStatus(statusRaw)) {
+    errors.add("status", "Choose a valid status.");
   }
-  if (amountPaisa <= 0) {
-    errors.add("amount", "Amount must be more than zero.");
+  const status = statusRaw && isCashbookStatus(statusRaw) ? statusRaw : null;
+
+  // The row form has one amount typed into "In" or "Out", never a separate
+  // type selector — that single column IS the type. Exactly one must be set.
+  const amountInPaisa = money(form, "amountIn", errors, "Amount in");
+  const amountOutPaisa = money(form, "amountOut", errors, "Amount out");
+
+  if (amountInPaisa > 0 && amountOutPaisa > 0) {
+    errors.add("amountIn", "Enter an amount in only one of In or Out, not both.");
   }
-
-  const categoryRaw = str(form, "category");
-  const category = (isCashbookCategory(categoryRaw)
-    ? categoryRaw
-    : type === "PAYMENT"
-      ? "OTHER_PAYMENT"
-      : "OTHER_RECEIPT") as CashbookCategory;
-
-  // A receipt category on a payment (or the reverse) would misfile the entry
-  // and break any report grouped by category.
-  if (CASHBOOK_CATEGORY_META[category].type !== type) {
-    errors.add(
-      "category",
-      `"${CASHBOOK_CATEGORY_META[category].label}" cannot be used on a ${type.toLowerCase()}.`,
-    );
+  if (amountInPaisa === 0 && amountOutPaisa === 0) {
+    errors.add("amountIn", "Enter an amount in either In or Out.");
   }
 
-  // The counterparty arrives as "PARTY:<id>" so one <select> can offer all
-  // three account types without three separate fields.
-  const counterparty = optionalId(form, "counterparty");
-  let partyId: string | null = null;
-  let weavingId: string | null = null;
-  let brokerId: string | null = null;
+  const type: CashbookType = amountInPaisa > 0 ? "RECEIPT" : "PAYMENT";
+  const amountPaisa = amountInPaisa > 0 ? amountInPaisa : amountOutPaisa;
 
-  if (counterparty) {
-    const [kind, accountId] = counterparty.split(":");
-    if (kind === "PARTY") partyId = accountId;
-    else if (kind === "WEAVING") weavingId = accountId;
-    else if (kind === "BROKER") brokerId = accountId;
-    else errors.add("counterparty", "That account is not valid.");
-  }
+  // "Name" is one selector covering parties, weavings, unpaid Pakki Parchi
+  // bills, and "create a new party/weaving" — "PARTY:<id>" / "WEAVING:<id>" /
+  // "PARCHI:<id>" / NEW_PARTY / NEW_WEAVING. Everything but a bill infers its
+  // category from the side (in/out) and the kind of account chosen, so the
+  // row never needs a category field of its own:
+  //   bill                  -> PAKKI_PARCHI          (receipt only)
+  //   any receipt           -> OTHER_RECEIPT
+  //   payment to a weaving  -> WEAVING_PAYMENT
+  //   payment to a party    -> OTHER_PAYMENT          (e.g. a refund)
+  //   payment, no account   -> EXPENSE
+  const account = optionalId(form, "account");
+  const newAccountName = str(form, "newAccountName");
 
-  let pakkiParchiId = optionalId(form, "pakkiParchiId");
-  let dealId: string | null = null;
-
-  if (category === "PAKKI_PARCHI") {
-    if (!pakkiParchiId) {
-      errors.add("pakkiParchiId", "Choose which Pakki Parchi this is against.");
-    } else {
-      const parchi = await db.pakkiParchi.findFirst({
-        where: { id: pakkiParchiId, deletedAt: null },
-        include: { deal: { select: { id: true, partyId: true } } },
-      });
-      if (!parchi) {
-        errors.add("pakkiParchiId", "That bill no longer exists.");
-      } else {
-        // The bill determines the account, so a receipt against it can never be
-        // posted to the wrong party.
-        partyId = parchi.deal.partyId;
-        weavingId = null;
-        brokerId = null;
-        dealId = parchi.deal.id;
-      }
-    }
-  } else {
-    pakkiParchiId = null;
+  if (
+    (account === NEW_PARTY || account === NEW_WEAVING) &&
+    !newAccountName
+  ) {
+    errors.add("account", "Name the new account before adding it.");
   }
 
   if (errors.any) return errors.toState();
@@ -112,32 +99,115 @@ export async function saveCashbookAction(
   const data = {
     date: entryDate,
     type,
-    category,
-    amountPaisa,
     narration,
-    partyId,
-    weavingId,
-    brokerId,
-    pakkiParchiId,
-    dealId,
+    amountPaisa,
+    dueDate,
+    status,
   };
 
   try {
     await db.$transaction(async (tx) => {
+      // Resolved inside the transaction — including creating a brand new
+      // party or weaving — so a new account created here rolls back together
+      // with everything else if the entry turns out to be invalid.
+      let partyId: string | null = null;
+      let weavingId: string | null = null;
+      let supplierId: string | null = null;
+      let pakkiParchiId: string | null = null;
+      let dealId: string | null = null;
+      let kind: "PARTY" | "WEAVING" | "SUPPLIER" | "PARCHI" | null = null;
+
+      if (account === NEW_PARTY) {
+        kind = "PARTY";
+        const created = await tx.party.create({ data: { name: newAccountName } });
+        partyId = created.id;
+        await writeAudit(tx, {
+          entityType: "Party",
+          entityId: created.id,
+          action: "CREATE",
+          after: created,
+          summary: `Added party "${created.name}" while recording a cashbook entry`,
+          userId: user.id,
+        });
+      } else if (account === NEW_WEAVING) {
+        kind = "WEAVING";
+        const created = await tx.weaving.create({ data: { name: newAccountName } });
+        weavingId = created.id;
+        await writeAudit(tx, {
+          entityType: "Weaving",
+          entityId: created.id,
+          action: "CREATE",
+          after: created,
+          summary: `Added weaving "${created.name}" while recording a cashbook entry`,
+          userId: user.id,
+        });
+      } else if (account) {
+        const [rawKind, accountId] = account.split(":");
+
+        if (rawKind === "PARTY") {
+          kind = "PARTY";
+          partyId = accountId;
+        } else if (rawKind === "WEAVING") {
+          kind = "WEAVING";
+          weavingId = accountId;
+        } else if (rawKind === "SUPPLIER") {
+          kind = "SUPPLIER";
+          supplierId = accountId;
+        } else if (rawKind === "PARCHI") {
+          kind = "PARCHI";
+          if (type !== "RECEIPT") {
+            throw new Error("A bill can only receive a payment — enter the amount in In.");
+          }
+          const parchi = await tx.pakkiParchi.findFirst({
+            where: { id: accountId, deletedAt: null },
+            include: { deal: { select: { id: true, partyId: true } } },
+          });
+          if (!parchi) throw new Error("That bill no longer exists.");
+          // The bill determines the account, so a receipt against it can
+          // never be posted to the wrong party.
+          partyId = parchi.deal.partyId;
+          dealId = parchi.deal.id;
+          pakkiParchiId = parchi.id;
+        } else {
+          throw new Error("That account is not valid.");
+        }
+      }
+
+      const category: CashbookCategory =
+        kind === "PARCHI"
+          ? "PAKKI_PARCHI"
+          : type === "RECEIPT"
+            ? "OTHER_RECEIPT"
+            : kind === "WEAVING"
+              ? "WEAVING_PAYMENT"
+              : kind === "SUPPLIER"
+                ? "SUPPLIER_PAYMENT"
+                : kind === "PARTY"
+                  ? "OTHER_PAYMENT"
+                  : "EXPENSE";
+
+      const entryData = {
+        ...data,
+        category,
+        partyId,
+        weavingId,
+        supplierId,
+        pakkiParchiId,
+        dealId,
+      };
+
       if (id) {
         const before = await tx.cashbookEntry.findUnique({ where: { id } });
         if (!before || before.deletedAt) throw new Error("Entry not found.");
 
-        // Rows the deal flow created belong to that deal; editing them here
-        // would put the deal and its postings out of step.
-        if (before.systemGenerated) {
-          throw new Error(
-            "This entry was created by a deal. Edit it from the deal page instead.",
-          );
-        }
-
+        // Editing a row a deal generated no longer redirects to the deal
+        // page — by request, Cashbook is the single place transactions are
+        // edited. This does mean the deal's own stored figures (e.g. its
+        // recorded commission/checkry) can drift from what Cashbook now
+        // shows for that payment, since only the ledger posting is kept in
+        // sync here, not the Deal row itself.
         await unpostSource(tx, { cashbookEntryId: id });
-        const after = await tx.cashbookEntry.update({ where: { id }, data });
+        const after = await tx.cashbookEntry.update({ where: { id }, data: entryData });
         await postCashbookToLedger(tx, after);
 
         await writeAudit(tx, {
@@ -152,7 +222,7 @@ export async function saveCashbookAction(
         return;
       }
 
-      const created = await tx.cashbookEntry.create({ data });
+      const created = await tx.cashbookEntry.create({ data: entryData });
       await postCashbookToLedger(tx, created);
 
       await writeAudit(tx, {
@@ -186,11 +256,6 @@ export async function deleteCashbookAction(
     await db.$transaction(async (tx) => {
       const before = await tx.cashbookEntry.findUnique({ where: { id } });
       if (!before || before.deletedAt) throw new Error("Entry not found.");
-      if (before.systemGenerated) {
-        throw new Error(
-          "This entry was created by a deal. Delete it from the deal page instead.",
-        );
-      }
 
       await unpostSource(tx, { cashbookEntryId: id });
       await tx.cashbookEntry.update({
@@ -222,6 +287,8 @@ function revalidateBooks() {
   revalidatePath("/cashbook");
   revalidatePath("/ledgers/party");
   revalidatePath("/ledgers/weaving");
-  revalidatePath("/ledgers/broker");
+  revalidatePath("/ledgers/supplier");
   revalidatePath("/balance-sheet");
+  revalidatePath("/receivables");
+  revalidatePath("/payables");
 }

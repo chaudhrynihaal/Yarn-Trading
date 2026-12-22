@@ -37,7 +37,6 @@ export default async function DealsPage({ searchParams }: PageProps<"/deals">) {
       where: { deletedAt: null, ...(statusFilter ? { status: statusFilter } : {}) },
       include: {
         party: { select: { name: true } },
-        broker: { select: { name: true } },
         lot: { select: { lotNo: true, weaving: { select: { name: true } } } },
       },
       orderBy: [{ dispatchDate: "desc" }],
@@ -125,7 +124,6 @@ export default async function DealsPage({ searchParams }: PageProps<"/deals">) {
                 <Th numeric>Meters</Th>
                 <Th numeric>Rejected</Th>
                 <Th numeric>Net value</Th>
-                <Th>Broker</Th>
                 <Th>Due</Th>
                 <Th>Status</Th>
               </tr>
@@ -159,7 +157,6 @@ export default async function DealsPage({ searchParams }: PageProps<"/deals">) {
                     <Td numeric>
                       <Money paisa={meterValuePaisa(net, deal.ratePaisa)} />
                     </Td>
-                    <Td className="text-ink-muted">{deal.broker?.name ?? "—"}</Td>
                     <Td className="whitespace-nowrap text-ink-muted">
                       {format(deal.dueDate, "d MMM yy")}
                     </Td>

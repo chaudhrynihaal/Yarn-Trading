@@ -23,7 +23,6 @@ import {
   date,
   meters,
   money,
-  optionalId,
   requiredStr,
   str,
   type ActionState,
@@ -211,7 +210,7 @@ export async function saveDispatchAction(
 /* ---------------------------------------------------------------------- */
 
 /**
- * Record rejection figures and the broker's charges, around day 15.
+ * Record rejection figures and compute commission/checkry, around day 15.
  * Safe to run again: previous settlement postings are reversed first.
  */
 export async function settleDealAction(
@@ -225,13 +224,6 @@ export async function settleDealAction(
   const settledAt = date(form, "settledAt", errors, "Settlement date");
   const rejectionMeters = meters(form, "rejectionMeters", errors, "Rejection meters");
   const paymentPaisa = money(form, "payment", errors, "Payment received");
-
-  // A broker is optional, picked from the list, or typed in right here.
-  const brokerSelection = optionalId(form, "brokerId");
-  const creatingBroker = brokerSelection === NEW_ACCOUNT;
-  const newBrokerName = creatingBroker
-    ? requiredStr(form, "newBrokerName", errors, "New broker name")
-    : "";
 
   if (errors.any) return errors.toState();
 
@@ -252,29 +244,11 @@ export async function settleDealAction(
       // Reverse any earlier settlement so re-settling never double-counts.
       await unpostSource(tx, { dealId: id, sourceType: "SETTLEMENT" });
 
-      let brokerId = brokerSelection;
-      if (creatingBroker) {
-        const created = await tx.broker.create({
-          data: { name: newBrokerName, phone: str(form, "newBrokerPhone") },
-        });
-        brokerId = created.id;
-
-        await writeAudit(tx, {
-          entityType: "Broker",
-          entityId: created.id,
-          action: "CREATE",
-          after: created,
-          summary: `Added broker "${created.name}" while settling ${deal.dealNo}`,
-          userId: user.id,
-        });
-      }
-
       const before = { ...deal };
       const updated = await tx.deal.update({
         where: { id },
         data: {
           rejectionMeters,
-          brokerId,
           settledAt,
           status: "SETTLED",
           commissionPercentUsed: settings.commissionPercent,
@@ -375,7 +349,7 @@ export async function issuePakkiParchiAction(
       });
       if (!deal || deal.deletedAt) throw new Error("Deal not found.");
       if (deal.status === "DISPATCHED") {
-        throw new Error("Record the settlement (rejection and broker) before billing.");
+        throw new Error("Record the settlement (rejection meters) before billing.");
       }
       if (deal.pakkiParchi && !deal.pakkiParchi.deletedAt) {
         throw new Error("A Pakki Parchi has already been issued for this deal.");
@@ -589,5 +563,4 @@ function revalidateDeal(id: string) {
   revalidatePath("/cashbook");
   revalidatePath("/ledgers/party");
   revalidatePath("/ledgers/weaving");
-  revalidatePath("/ledgers/broker");
 }

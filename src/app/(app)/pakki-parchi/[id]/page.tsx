@@ -40,7 +40,6 @@ export default async function PakkiParchiPage({
       include: {
         deal: {
           include: {
-            broker: { select: { name: true } },
             lot: { select: { lotNo: true } },
             // Every receipt taken against this deal, for the payment
             // breakdown printed below the total.
@@ -234,7 +233,6 @@ export default async function PakkiParchiPage({
                   : ""}
               </span>
               <span>Checkry: {formatMoney(deal.checkryPaisa)}</span>
-              {deal.broker ? <span>Broker: {deal.broker.name}</span> : null}
             </div>
           </div>
         )}

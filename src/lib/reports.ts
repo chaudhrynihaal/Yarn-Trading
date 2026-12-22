@@ -43,8 +43,8 @@ export type WeavingProfitLoss = {
  *
  * Revenue is the issued Pakki Parchi value and cost is what the weaving is
  * paid, per the client's definition. Commission and checkry are deliberately
- * excluded: they are paid to a broker and are tracked on the broker ledger, not
- * against a weaving.
+ * excluded: they are deal-level business expenses, not a cost of any
+ * particular weaving.
  *
  * Only CLOSED deals appear. An unbilled deal has no final value yet, so
  * including it would report profit that has not been earned.
@@ -199,18 +199,18 @@ export type BalanceSheet = {
 export async function balanceSheet(asOf?: Date): Promise<BalanceSheet> {
   const to = asOf ?? new Date();
 
-  const [cashPaisa, parties, weavings, brokers, movement] = await Promise.all([
+  const [cashPaisa, parties, weavings, suppliers, movement] = await Promise.all([
     cashPositionPaisa({ to }),
     db.party.findMany({ where: LIVE, orderBy: { name: "asc" } }),
     db.weaving.findMany({ where: LIVE, orderBy: { name: "asc" } }),
-    db.broker.findMany({ where: LIVE, orderBy: { name: "asc" } }),
+    db.supplier.findMany({ where: LIVE, orderBy: { name: "asc" } }),
     db.ledgerEntry.findMany({
       where: { ...LIVE, date: { lte: to } },
       select: {
         accountType: true,
         partyId: true,
         weavingId: true,
-        brokerId: true,
+        supplierId: true,
         debitPaisa: true,
         creditPaisa: true,
       },
@@ -219,7 +219,7 @@ export async function balanceSheet(asOf?: Date): Promise<BalanceSheet> {
 
   const moved = new Map<string, number>();
   for (const row of movement) {
-    const id = row.partyId ?? row.weavingId ?? row.brokerId;
+    const id = row.partyId ?? row.weavingId ?? row.supplierId;
     if (!id) continue;
     moved.set(id, (moved.get(id) ?? 0) + row.debitPaisa - row.creditPaisa);
   }
@@ -227,7 +227,7 @@ export async function balanceSheet(asOf?: Date): Promise<BalanceSheet> {
   const accounts: BalanceSheetAccount[] = [
     ...parties.map((p) => build(p, "PARTY" as const)),
     ...weavings.map((w) => build(w, "WEAVING" as const)),
-    ...brokers.map((b) => build(b, "BROKER" as const)),
+    ...suppliers.map((s) => build(s, "SUPPLIER" as const)),
   ];
 
   function build(

@@ -164,10 +164,10 @@ export default async function ProfitLossPage({
 
       <p className="mt-3 text-xs text-ink-faint">
         Revenue is the full Pakki Parchi value; cost is net meters at the
-        weaving&rsquo;s current rate per meter. Commission and checkry are paid to
-        brokers and appear on the broker ledgers, not here. Because the
-        weaving&rsquo;s <em>current</em> rate is used, changing that rate also
-        changes historic figures on this page.
+        weaving&rsquo;s current rate per meter. Commission and checkry are
+        deal-level business expenses recorded for the record and are not
+        included here. Because the weaving&rsquo;s <em>current</em> rate is
+        used, changing that rate also changes historic figures on this page.
       </p>
     </>
   );

@@ -49,12 +49,17 @@ export function dealFlag(input: {
   return "NONE";
 }
 
-/** Tailwind classes for each flag, kept next to the logic that produces them. */
+/**
+ * Theme tokens for each flag, kept next to the logic that produces them.
+ *
+ * The ramp escalates informational -> warning -> danger, so urgency is legible
+ * from colour alone without needing to read the label.
+ */
 export const DEAL_FLAG_STYLES: Record<DealFlag, string> = {
-  NONE: "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300",
-  REMINDER: "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300",
-  DUE_SOON: "bg-orange-100 text-orange-800 dark:bg-orange-950 dark:text-orange-300",
-  OVERDUE: "bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-300",
+  NONE: "bg-panel-raised text-ink-muted",
+  REMINDER: "bg-info-soft text-info",
+  DUE_SOON: "bg-warning-soft text-warning",
+  OVERDUE: "bg-negative-soft text-negative",
 };
 
 /** Sort order for dashboards: most urgent first. */

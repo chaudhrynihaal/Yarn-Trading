@@ -23,6 +23,18 @@ export function paisaToRupees(paisa: number): number {
 }
 
 /**
+ * Rupees -> THOUSANDTHS of a paisa, for rates too fine to round to a whole
+ * paisa (e.g. Rs 0.015/m = 1.5 paisa/m). Going through `rupeesToPaisa` first
+ * would round away exactly the precision this exists to keep — see
+ * DEFAULT_CHECKRY_PAISA_PER_METER_X1000 in src/lib/rates.ts.
+ */
+export function rupeesToPaisaX1000(rupees: number | string): number {
+  const n = typeof rupees === "string" ? Number(rupees.replace(/,/g, "")) : rupees;
+  if (!Number.isFinite(n)) return 0;
+  return Math.round(n * 100_000);
+}
+
+/**
  * Format paisa for display using international grouping (1,234,567.89).
  * Returns digits only — callers add the currency prefix so that alignment and
  * colouring stay under their control.
@@ -36,10 +48,28 @@ export function formatPaisa(paisa: number, opts?: { decimals?: boolean }): strin
   }).format(value);
 }
 
-/** Format paisa with the rupee prefix, e.g. "Rs 1,234,567.89". */
+/**
+ * Format paisa with the rupee prefix, e.g. "Rs 1,234,567.89".
+ *
+ * The minus sits after the unit ("Rs -48,000") rather than before it, which is
+ * how it is written on a cash sheet — the reader is scanning a column of "Rs"
+ * and needs the sign next to the digits.
+ */
 export function formatMoney(paisa: number, opts?: { decimals?: boolean }): string {
   const sign = paisa < 0 ? "-" : "";
-  return `${sign}Rs ${formatPaisa(Math.abs(paisa), opts)}`;
+  return `Rs ${sign}${formatPaisa(Math.abs(paisa), opts)}`;
+}
+
+/**
+ * Like `formatMoney`, but drops ".00" on whole rupee amounts: "Rs 48,000"
+ * rather than "Rs 48,000.00", while "Rs 1,234.50" keeps its paisa.
+ *
+ * Used where most figures are round numbers and the trailing zeros are only
+ * noise — the cashbook especially. Statements that must column-align stay on
+ * `formatMoney` so the decimal points line up.
+ */
+export function formatMoneyLoose(paisa: number): string {
+  return formatMoney(paisa, { decimals: paisa % 100 !== 0 });
 }
 
 /** Format a meter quantity, e.g. "1,234.5 m". Trailing zeros are trimmed. */
@@ -60,7 +90,7 @@ export function meterValuePaisa(meters: number, ratePaisaPerMeter: number): numb
 }
 
 /**
- * Ledger balance semantics, shared by Party, Weaving and Broker.
+ * Ledger balance semantics, shared by Party and Weaving accounts.
  *   > 0  they owe us   (receivable — shown green)
  *   < 0  we owe them   (payable    — shown red)
  */

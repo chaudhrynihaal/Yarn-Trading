@@ -2,7 +2,6 @@ import Link from "next/link";
 import { format } from "date-fns";
 import { db } from "@/lib/db";
 import {
-  brokersWithBalances,
   cashPositionPaisa,
   getSettings,
   partiesWithBalances,
@@ -18,11 +17,10 @@ import { FlagBadge } from "@/components/status-badge";
 export default async function DashboardPage() {
   const settings = await getSettings();
 
-  const [cash, parties, weavings, brokers, openDeals] = await Promise.all([
+  const [cash, parties, weavings, openDeals] = await Promise.all([
     cashPositionPaisa(),
     partiesWithBalances(),
     weavingsWithSummary(),
-    brokersWithBalances(),
     db.deal.findMany({
       where: { deletedAt: null, status: { not: "CLOSED" } },
       include: {
@@ -37,8 +35,7 @@ export default async function DashboardPage() {
   const receivable = sumPositive(parties.map((p) => p.balancePaisa));
   const payable =
     sumNegative(parties.map((p) => p.balancePaisa)) +
-    sumNegative(weavings.map((w) => w.balancePaisa)) +
-    sumNegative(brokers.map((b) => b.balancePaisa));
+    sumNegative(weavings.map((w) => w.balancePaisa));
 
   const totalStock = weavings.reduce((sum, w) => sum + w.meterStock, 0);
 
@@ -85,7 +82,7 @@ export default async function DashboardPage() {
           label="You owe"
           value={<Money paisa={Math.abs(payable)} />}
           tone="negative"
-          hint="Weavings, brokers & advances"
+          hint="Weavings & advances"
         />
         <Stat
           label="Overdue deals"

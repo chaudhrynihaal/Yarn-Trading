@@ -27,7 +27,7 @@ const ACTION_STYLES: Record<string, string> = {
   CREATE: "bg-positive-soft text-positive",
   UPDATE: "bg-accent-soft text-accent",
   DELETE: "bg-negative-soft text-negative",
-  RESTORE: "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300",
+  RESTORE: "bg-panel-raised text-ink-muted",
 };
 
 /** Where a given entity type can be opened, when it still exists. */
@@ -37,8 +37,6 @@ function hrefFor(entityType: string, entityId: string): string | null {
       return `/weavings/${entityId}`;
     case "Party":
       return `/parties/${entityId}`;
-    case "Broker":
-      return `/brokers/${entityId}`;
     case "Deal":
       return `/deals/${entityId}`;
     case "PakkiParchi":

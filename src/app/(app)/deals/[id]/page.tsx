@@ -42,20 +42,14 @@ export default async function DealDetailPage({ params }: PageProps<"/deals/[id]"
     where: { id, deletedAt: null },
     include: {
       party: true,
-      broker: true,
       lot: { include: { weaving: true } },
       pakkiParchi: true,
     },
   });
   if (!deal) notFound();
 
-  const [settings, brokers, ledgerRows, cashRows] = await Promise.all([
+  const [settings, ledgerRows, cashRows] = await Promise.all([
     getSettings(),
-    db.broker.findMany({
-      where: { deletedAt: null },
-      select: { id: true, name: true },
-      orderBy: { name: "asc" },
-    }),
     db.ledgerEntry.findMany({
       where: { dealId: id, deletedAt: null },
       orderBy: [{ date: "asc" }, { createdAt: "asc" }],
@@ -246,7 +240,6 @@ export default async function DealDetailPage({ params }: PageProps<"/deals/[id]"
                     value={formatMoney(deal.commissionPaisa)}
                   />
                   <SummaryRow label="Checkry" value={formatMoney(deal.checkryPaisa)} />
-                  <SummaryRow label="Broker" value={deal.broker?.name ?? "None"} />
                 </dl>
               ) : (
                 <SettlementForm
@@ -254,7 +247,6 @@ export default async function DealDetailPage({ params }: PageProps<"/deals/[id]"
                   dispatchMeters={deal.dispatchMeters}
                   ratePaisa={deal.ratePaisa}
                   outstandingPaisa={outstandingPaisa}
-                  brokers={brokers}
                   commissionPercent={settings.commissionPercent}
                   checkryPaisaPerMeterX1000={
                     deal.checkryPaisaPerMeterX1000 ??
@@ -262,7 +254,6 @@ export default async function DealDetailPage({ params }: PageProps<"/deals/[id]"
                   }
                   value={{
                     rejectionMeters: deal.rejectionMeters,
-                    brokerId: deal.brokerId,
                     settledAt: deal.settledAt,
                   }}
                 />
@@ -302,8 +293,8 @@ export default async function DealDetailPage({ params }: PageProps<"/deals/[id]"
                 </div>
               ) : status === "DISPATCHED" ? (
                 <p className="text-xs text-ink-muted">
-                  Record the settlement first — rejection figures and the broker
-                  have to be known before the bill can be raised.
+                  Record the settlement first — rejection figures have to be
+                  known before the bill can be raised.
                 </p>
               ) : (
                 <PakkiParchiForm

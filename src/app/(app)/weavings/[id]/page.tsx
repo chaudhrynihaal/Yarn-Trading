@@ -81,6 +81,9 @@ export default async function WeavingDetailPage({
             <LinkButton href={`/ledgers/weaving?account=${weaving.id}`}>
               Ledger
             </LinkButton>
+            <LinkButton href={`/weavings/${weaving.id}/conversion`}>
+              Conversion
+            </LinkButton>
             <LinkButton href={`/weavings/${weaving.id}/edit`}>Edit</LinkButton>
             <LinkButton
               href={`/deals/new?weaving=${weaving.id}`}

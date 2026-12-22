@@ -15,12 +15,12 @@ import type { ComponentProps, ReactNode } from "react";
 
 type ButtonVariant = "primary" | "secondary" | "ghost" | "danger";
 
-const BUTTON_BASE =
+export const BUTTON_BASE =
   "inline-flex items-center justify-center gap-1.5 rounded-md px-3 py-1.5 " +
   "text-sm font-medium transition-colors disabled:pointer-events-none " +
   "disabled:opacity-50 whitespace-nowrap";
 
-const BUTTON_VARIANTS: Record<ButtonVariant, string> = {
+export const BUTTON_VARIANTS: Record<ButtonVariant, string> = {
   primary: "bg-accent text-accent-ink hover:bg-accent-hover",
   secondary:
     "border border-edge-strong bg-panel text-ink hover:bg-panel-raised",
@@ -62,8 +62,11 @@ export function Card({
 }: ComponentProps<"div">) {
   return (
     <div
+      // Radius, border and shadow come from the theme's card tokens rather
+      // than Tailwind defaults, so restyling the theme restyles every panel.
       className={clsx(
-        "rounded-lg border border-edge bg-panel shadow-sm",
+        "rounded-[var(--radius-card)] border border-edge bg-panel",
+        "shadow-[var(--shadow-card)]",
         className,
       )}
       {...props}

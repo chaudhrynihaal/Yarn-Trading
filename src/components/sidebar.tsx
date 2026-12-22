@@ -23,7 +23,7 @@ const NAV: NavGroup[] = [
       { href: "/weavings", label: "Weavings" },
       { href: "/deals", label: "Deals" },
       { href: "/parties", label: "Parties" },
-      { href: "/brokers", label: "Brokers" },
+      { href: "/suppliers", label: "Suppliers" },
     ],
   },
   {
@@ -31,15 +31,16 @@ const NAV: NavGroup[] = [
     items: [
       { href: "/cashbook", label: "Cashbook" },
       { href: "/ledgers/party", label: "Party Ledger" },
-      { href: "/ledgers/weaving", label: "Weaving Ledger" },
-      { href: "/ledgers/broker", label: "Broker Ledger" },
+      { href: "/balance-sheet", label: "Balance Sheet" },
+      { href: "/receivables", label: "Receivables" },
+      { href: "/payables", label: "Payables" },
     ],
   },
   {
     heading: "Reports",
     items: [
       { href: "/profit-loss", label: "Profit & Loss" },
-      { href: "/balance-sheet", label: "Balance Sheet" },
+      { href: "/weaving-dashboard", label: "Weaving Dashboard" },
       { href: "/pakki-parchi", label: "Pakki Parchi" },
     ],
   },

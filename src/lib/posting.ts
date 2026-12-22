@@ -12,7 +12,7 @@ import { computeSettlement } from "./rates";
  * the app is the sum of these rows, so funnelling all writes through one module
  * is what keeps the books internally consistent.
  *
- * Sign convention (identical for all three account types):
+ * Sign convention (identical for all account types):
  *   DEBIT  increases what they owe us
  *   CREDIT increases what we owe them
  *   balance = SUM(debit) - SUM(credit)
@@ -29,7 +29,7 @@ function accountColumns(account: AccountRef) {
     accountType: account.accountType,
     partyId: account.accountType === "PARTY" ? account.id : null,
     weavingId: account.accountType === "WEAVING" ? account.id : null,
-    brokerId: account.accountType === "BROKER" ? account.id : null,
+    supplierId: account.accountType === "SUPPLIER" ? account.id : null,
   };
 }
 
@@ -45,6 +45,8 @@ export async function postLedger(
     sourceType: LedgerSourceType;
     dealId?: string | null;
     cashbookEntryId?: string | null;
+    conversionLotId?: string | null;
+    yarnPurchaseId?: string | null;
   },
 ) {
   const debit = input.debitPaisa ?? 0;
@@ -70,6 +72,8 @@ export async function postLedger(
       sourceType: input.sourceType,
       dealId: input.dealId ?? null,
       cashbookEntryId: input.cashbookEntryId ?? null,
+      conversionLotId: input.conversionLotId ?? null,
+      yarnPurchaseId: input.yarnPurchaseId ?? null,
     },
   });
 }
@@ -82,13 +86,21 @@ export async function postLedger(
  */
 export async function unpostSource(
   tx: Prisma.TransactionClient,
-  where: { dealId?: string; cashbookEntryId?: string; sourceType?: LedgerSourceType },
+  where: {
+    dealId?: string;
+    cashbookEntryId?: string;
+    conversionLotId?: string;
+    yarnPurchaseId?: string;
+    sourceType?: LedgerSourceType;
+  },
 ) {
   await tx.ledgerEntry.updateMany({
     where: {
       deletedAt: null,
       ...(where.dealId ? { dealId: where.dealId } : {}),
       ...(where.cashbookEntryId ? { cashbookEntryId: where.cashbookEntryId } : {}),
+      ...(where.conversionLotId ? { conversionLotId: where.conversionLotId } : {}),
+      ...(where.yarnPurchaseId ? { yarnPurchaseId: where.yarnPurchaseId } : {}),
       ...(where.sourceType ? { sourceType: where.sourceType } : {}),
     },
     data: { deletedAt: new Date() },
@@ -141,10 +153,13 @@ export async function postDispatch(
 /* ------------------------------------------------------------------------ */
 
 /**
- * Rejection figures come in and the broker's charges are recognised.
+ * Rejection figures come in and commission/checkry are computed.
  *
  *   Party  CREDIT  value of rejected meters   (they no longer owe for those)
- *   Broker CREDIT  commission + checkry       (we now owe the broker)
+ *
+ * Commission and checkry are NOT posted to any ledger — they are plain
+ * business-expense figures recorded on the deal (see `computeSettlement`)
+ * with no tracked counterparty, so there is nothing to post for them.
  *
  * Rejected meters return to the weaving's stock — again derived, not posted,
  * because `Deal.rejectionMeters` feeds the stock calculation directly.
@@ -155,7 +170,6 @@ export async function postSettlement(
     id: string;
     dealNo: string;
     partyId: string;
-    brokerId: string | null;
     dispatchMeters: number;
     rejectionMeters: number;
     ratePaisa: number;
@@ -177,19 +191,6 @@ export async function postSettlement(
       date: settledAt,
       creditPaisa: result.rejectionValuePaisa,
       narration: `${deal.dealNo} · rejection ${deal.rejectionMeters} m credited back`,
-      sourceType: "SETTLEMENT",
-      dealId: deal.id,
-    });
-  }
-
-  if (deal.brokerId && result.brokerPayablePaisa > 0) {
-    await postLedger(tx, {
-      account: { accountType: "BROKER", id: deal.brokerId },
-      date: settledAt,
-      creditPaisa: result.brokerPayablePaisa,
-      narration:
-        `${deal.dealNo} · commission ${rates.commissionPercent}% on ` +
-        `${result.netMeters} m + checkry on ${deal.dispatchMeters} m`,
       sourceType: "SETTLEMENT",
       dealId: deal.id,
     });
@@ -243,6 +244,93 @@ export async function postPakkiParchi(
 }
 
 /* ------------------------------------------------------------------------ */
+/* CONVERSION — job-work settlement with a weaving unit                     */
+/* ------------------------------------------------------------------------ */
+
+/**
+ * A conversion lot is settled: the weaving is credited for the job-work.
+ *
+ *   Weaving CREDIT  finalAmountPaisa   (rate x net meters, less commission
+ *                                       and checkry — the job-work itself)
+ *   Weaving CREDIT  overheadPaisa      (separate reimbursement line)
+ *
+ * Posted as two lines rather than one merged figure so each stays auditable
+ * 1:1 against the columns on the client's own reference sheet; both land in
+ * the same weaving balance regardless, since accountBalance() sums the whole
+ * account.
+ */
+export async function postConversionLot(
+  tx: Prisma.TransactionClient,
+  lot: {
+    id: string;
+    billNo: string;
+    netMeters: number;
+    ratePaisaPerMeter: number;
+    finalAmountPaisa: number;
+    overheadPaisa: number;
+  },
+  quality: { weavingId: string; name: string },
+  date: Date,
+) {
+  if (lot.finalAmountPaisa > 0) {
+    await postLedger(tx, {
+      account: { accountType: "WEAVING", id: quality.weavingId },
+      date,
+      creditPaisa: lot.finalAmountPaisa,
+      narration: `${lot.billNo || "lot"} · ${lot.netMeters} m job-work @ ${
+        lot.ratePaisaPerMeter / 100
+      } from ${quality.name}`,
+      sourceType: "CONVERSION_LOT",
+      conversionLotId: lot.id,
+    });
+  }
+
+  if (lot.overheadPaisa > 0) {
+    await postLedger(tx, {
+      account: { accountType: "WEAVING", id: quality.weavingId },
+      date,
+      creditPaisa: lot.overheadPaisa,
+      narration: `${lot.billNo || "lot"} · overhead reimbursement`,
+      sourceType: "CONVERSION_LOT",
+      conversionLotId: lot.id,
+    });
+  }
+
+  return {
+    finalAmountPaisa: lot.finalAmountPaisa,
+    overheadPaisa: lot.overheadPaisa,
+    totalCreditedPaisa: lot.finalAmountPaisa + lot.overheadPaisa,
+  };
+}
+
+/**
+ * A yarn purchase bought on credit is posted to the supplier.
+ *
+ *   Supplier CREDIT  amountPaisa   (business now owes the supplier)
+ *
+ * Purchases with no supplier (paid in cash on the spot) post nothing here —
+ * they are pure cost records, optionally logged as a plain cashbook expense
+ * with no counterparty.
+ */
+export async function postYarnPurchase(
+  tx: Prisma.TransactionClient,
+  purchase: { id: string; doNo: string; bags: number; amountPaisa: number },
+  supplier: { id: string } | null,
+  date: Date,
+) {
+  if (!supplier || purchase.amountPaisa === 0) return null;
+
+  return postLedger(tx, {
+    account: { accountType: "SUPPLIER", id: supplier.id },
+    date,
+    creditPaisa: purchase.amountPaisa,
+    narration: `${purchase.doNo || "purchase"} · ${purchase.bags} bags on credit`,
+    sourceType: "YARN_PURCHASE",
+    yarnPurchaseId: purchase.id,
+  });
+}
+
+/* ------------------------------------------------------------------------ */
 /* CASHBOOK <-> LEDGER                                                       */
 /* ------------------------------------------------------------------------ */
 
@@ -265,7 +353,7 @@ export async function postCashbookToLedger(
     narration: string;
     partyId: string | null;
     weavingId: string | null;
-    brokerId: string | null;
+    supplierId: string | null;
     dealId: string | null;
   },
 ) {
@@ -273,8 +361,8 @@ export async function postCashbookToLedger(
     ? { accountType: "PARTY", id: entry.partyId }
     : entry.weavingId
       ? { accountType: "WEAVING", id: entry.weavingId }
-      : entry.brokerId
-        ? { accountType: "BROKER", id: entry.brokerId }
+      : entry.supplierId
+        ? { accountType: "SUPPLIER", id: entry.supplierId }
         : null;
 
   if (!account || entry.amountPaisa === 0) return null;

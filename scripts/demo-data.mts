@@ -1,7 +1,7 @@
 /**
  * Optional sample data, so the app can be clicked through before real records
- * exist. Creates one weaving, party and broker, a lot, and three deals at the
- * three different lifecycle stages.
+ * exist. Creates two weavings, two parties, lots, and three deals at the three
+ * different lifecycle stages.
  *
  *   npm run db:demo     load it
  *   npm run db:reset    wipe everything and start clean
@@ -14,12 +14,16 @@ import { PrismaBetterSqlite3 } from "@prisma/adapter-better-sqlite3";
 import { PrismaClient } from "../src/generated/prisma/client";
 import {
   postCashbookToLedger,
+  postConversionLot,
   postDispatch,
   postPakkiParchi,
   postSettlement,
+  postYarnPurchase,
 } from "../src/lib/posting";
 import { meterValuePaisa } from "../src/lib/money";
 import { DEFAULT_CHECKRY_PAISA_PER_METER_X1000 } from "../src/lib/rates";
+import { computeConversionLot } from "../src/lib/conversion";
+import { computeYarnPurchase } from "../src/lib/yarn";
 
 process.loadEnvFile();
 const url = process.env.DATABASE_URL;
@@ -35,9 +39,12 @@ async function main() {
   await db.pakkiParchi.deleteMany();
   await db.deal.deleteMany();
   await db.lot.deleteMany();
+  await db.conversionLot.deleteMany();
+  await db.yarnPurchase.deleteMany();
+  await db.weavingQuality.deleteMany();
   await db.weaving.deleteMany();
   await db.party.deleteMany();
-  await db.broker.deleteMany();
+  await db.supplier.deleteMany();
   await db.auditLog.deleteMany();
 
   const settings = await db.settings.upsert({
@@ -72,10 +79,6 @@ async function main() {
     },
   });
 
-  const broker = await db.broker.create({
-    data: { name: "Rashid Brothers", phone: "0333-4455667" },
-  });
-
   const lot1 = await makeLot(weaving.id, "L-0001", 12, 60, 10, 72, 1200, 30);
   const lot2 = await makeLot(weaving.id, "L-0002", 8, 55, 8, 58, 800, 10);
   const lot3 = await makeLot(weaving2.id, "L-0001", 15, 50, 12, 64, 1500, 20);
@@ -105,7 +108,7 @@ async function main() {
     advancePaisa: 3_000_000,
     cycleDays: settings.settlementCycleDays,
   });
-  await settle(d2.id, 25, broker.id, subDays(today, 3), settings.commissionPercent);
+  await settle(d2.id, 25, subDays(today, 3), settings.commissionPercent);
 
   // 3. A fully closed deal, with its Pakki Parchi issued.
   const d3 = await dispatch({
@@ -119,10 +122,72 @@ async function main() {
     advancePaisa: 4_000_000,
     cycleDays: settings.settlementCycleDays,
   });
-  await settle(d3.id, 40, broker.id, subDays(today, 25), settings.commissionPercent);
+  await settle(d3.id, 40, subDays(today, 25), settings.commissionPercent);
   await close(d3.id, subDays(today, 24));
 
-  console.log("Demo data loaded: 2 weavings, 2 parties, 1 broker, 3 lots, 3 deals.");
+  // ---- Conversion (job-work): yarn purchases + a settled lot -------------
+  const supplier = await db.supplier.create({
+    data: { name: "Faisal Yarn Traders", contact: "0333-1122334" },
+  });
+
+  const quality = await db.weavingQuality.create({
+    data: {
+      weavingId: weaving.id,
+      name: "63 inch",
+      tanaMetersPerBag: 520,
+      banaMetersPerBag: 880,
+      doraMetersPerBag: 1935,
+      conversionCommissionPercent: 1.0,
+      checkryPaisaPerMeterX1000: 150_000, // Rs 1.5/m
+      overheadPaisaPerMeter: 3500, // Rs 35/m
+    },
+  });
+
+  await yarnPurchase({
+    qualityId: quality.id,
+    daysAgo: 20,
+    doNo: "DO-101",
+    yarnType: "TANA",
+    bags: 40,
+    ratePaisaPerBag: 4_200_000, // Rs 42,000/bag
+    metersPerBag: quality.tanaMetersPerBag,
+    supplierId: supplier.id, // on credit
+  });
+  await yarnPurchase({
+    qualityId: quality.id,
+    daysAgo: 20,
+    doNo: "DO-102",
+    yarnType: "BANA",
+    bags: 25,
+    ratePaisaPerBag: 2_500_000, // Rs 25,000/bag
+    metersPerBag: quality.banaMetersPerBag,
+    supplierId: null, // paid cash on the spot
+  });
+  await yarnPurchase({
+    qualityId: quality.id,
+    daysAgo: 19,
+    doNo: "DO-103",
+    yarnType: "DORA",
+    bags: 4,
+    ratePaisaPerBag: 1_500_000, // Rs 15,000/bag
+    metersPerBag: quality.doraMetersPerBag,
+    supplierId: null,
+  });
+
+  await conversionLot({
+    qualityId: quality.id,
+    billNo: "B-1",
+    daysAgo: 3,
+    receiveMeters: 5_000,
+    rejectionMeters: 150,
+    lkMeters: 50,
+    ratePaisaPerMeter: 18000, // Rs 180/m paid to the weaver
+    quality,
+  });
+
+  console.log(
+    "Demo data loaded: 2 weavings, 2 parties, 3 lots, 3 deals, 1 supplier, 1 quality, 3 yarn purchases, 1 conversion lot.",
+  );
 }
 
 async function makeLot(
@@ -205,7 +270,6 @@ async function dispatch(input: {
 async function settle(
   dealId: string,
   rejectionMeters: number,
-  brokerId: string,
   settledAt: Date,
   commissionPercent: number,
 ) {
@@ -214,7 +278,6 @@ async function settle(
       where: { id: dealId },
       data: {
         rejectionMeters,
-        brokerId,
         settledAt,
         status: "SETTLED",
         commissionPercentUsed: commissionPercent,
@@ -306,6 +369,97 @@ async function close(dealId: string, issueDate: Date) {
     }
 
     await tx.deal.update({ where: { id: dealId }, data: { status: "CLOSED" } });
+  });
+}
+
+async function yarnPurchase(input: {
+  qualityId: string;
+  daysAgo: number;
+  doNo: string;
+  yarnType: "TANA" | "BANA" | "DORA";
+  bags: number;
+  ratePaisaPerBag: number;
+  metersPerBag: number;
+  supplierId: string | null;
+}) {
+  const date = subDays(today, input.daysAgo);
+  const computed = computeYarnPurchase({
+    bags: input.bags,
+    ratePaisaPerBag: input.ratePaisaPerBag,
+    metersPerBag: input.metersPerBag,
+  });
+
+  await db.$transaction(async (tx) => {
+    const created = await tx.yarnPurchase.create({
+      data: {
+        qualityId: input.qualityId,
+        date,
+        doNo: input.doNo,
+        yarnType: input.yarnType,
+        bags: input.bags,
+        ratePaisaPerBag: input.ratePaisaPerBag,
+        supplierId: input.supplierId,
+        metersPerBagUsed: input.metersPerBag,
+        amountPaisa: computed.amountPaisa,
+        estMeters: computed.estMeters,
+        costPaisaPerMeter: computed.costPaisaPerMeter,
+      },
+    });
+    if (input.supplierId) {
+      await postYarnPurchase(tx, created, { id: input.supplierId }, date);
+    }
+  });
+}
+
+async function conversionLot(input: {
+  qualityId: string;
+  billNo: string;
+  daysAgo: number;
+  receiveMeters: number;
+  rejectionMeters: number;
+  lkMeters: number;
+  ratePaisaPerMeter: number;
+  quality: {
+    weavingId: string;
+    name: string;
+    conversionCommissionPercent: number;
+    checkryPaisaPerMeterX1000: number;
+    overheadPaisaPerMeter: number;
+  };
+}) {
+  const date = subDays(today, input.daysAgo);
+  const computed = computeConversionLot({
+    receiveMeters: input.receiveMeters,
+    rejectionMeters: input.rejectionMeters,
+    lkMeters: input.lkMeters,
+    ratePaisaPerMeter: input.ratePaisaPerMeter,
+    commissionPercent: input.quality.conversionCommissionPercent,
+    checkryPaisaPerMeterX1000: input.quality.checkryPaisaPerMeterX1000,
+    overheadPaisaPerMeter: input.quality.overheadPaisaPerMeter,
+  });
+
+  await db.$transaction(async (tx) => {
+    const created = await tx.conversionLot.create({
+      data: {
+        qualityId: input.qualityId,
+        date,
+        billNo: input.billNo,
+        receiveMeters: input.receiveMeters,
+        rejectionMeters: input.rejectionMeters,
+        lkMeters: input.lkMeters,
+        netMeters: computed.netMeters,
+        ratePaisaPerMeter: input.ratePaisaPerMeter,
+        amountPaisa: computed.amountPaisa,
+        commissionPercentUsed: input.quality.conversionCommissionPercent,
+        checkryPaisaPerMeterX1000Used: input.quality.checkryPaisaPerMeterX1000,
+        overheadPaisaPerMeterUsed: input.quality.overheadPaisaPerMeter,
+        commissionPaisa: computed.commissionPaisa,
+        checkryPaisa: computed.checkryPaisa,
+        finalAmountPaisa: computed.finalAmountPaisa,
+        overheadPaisa: computed.overheadPaisa,
+      },
+    });
+    await postConversionLot(tx, created, input.quality, date);
   });
 }
 

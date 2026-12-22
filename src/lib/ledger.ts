@@ -43,7 +43,7 @@ function accountWhere(accountType: AccountType, id: string) {
     ? { partyId: id }
     : accountType === "WEAVING"
       ? { weavingId: id }
-      : { brokerId: id };
+      : { supplierId: id };
 }
 
 async function openingBalanceOf(
@@ -55,7 +55,7 @@ async function openingBalanceOf(
       ? await db.party.findUnique({ where: { id } })
       : accountType === "WEAVING"
         ? await db.weaving.findUnique({ where: { id } })
-        : await db.broker.findUnique({ where: { id } });
+        : await db.supplier.findUnique({ where: { id } });
 
   if (!record) return null;
   return { paisa: record.openingBalancePaisa, date: record.openingBalanceDate };

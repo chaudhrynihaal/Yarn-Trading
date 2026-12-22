@@ -7,67 +7,104 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 /* ---------------------------------------------------------------------------
-   DESIGN TOKENS — "Slate & Amber" on white
-   Slate carries structure and text; amber is the single accent, reserved for
-   the active state and primary actions so it keeps its meaning.
-   Financial colours are fixed by convention and never swap:
+   DESIGN TOKENS — "Loom Ledger"
+   Purple carries every action, active state and link. Financial colours are
+   fixed by convention and never swap:
      positive/green = owed to us,  negative/red = we owe.
+
+   Source palette (Bootstrap-derived):
+     primary #6f42c1   primaryLight #f0eaf9   secondary #007bff
+     accent  #17a2b8   cyan         #00cccc
+     success #198754   danger       #dc3545
+     background #f8f9fa  surface #ffffff  foreground #212529
+
+   Extension: the source palette has no step between "info" and "danger", but
+   the deal ageing flags need three levels of urgency (7-day reminder, due
+   soon, overdue). `--warning` fills that gap with the matching Bootstrap
+   amber so it stays in the same colour family.
 --------------------------------------------------------------------------- */
 
 :root {
-  --surface: #ffffff;        /* page background */
+  --surface: #f8f9fa;        /* page background */
   --panel: #ffffff;          /* cards, tables */
-  --panel-raised: #f8fafc;   /* table headers, striped rows, inset areas */
-  --border: #e2e8f0;
-  --border-strong: #cbd5e1;
+  --panel-raised: #f8f9fa;   /* table headers, striped rows, inset areas */
+  --border: rgba(0, 0, 0, 0.05);
+  --border-strong: rgba(0, 0, 0, 0.14);
 
-  --ink: #1c1917;            /* primary text */
-  --ink-muted: #64748b;      /* labels, secondary text */
-  --ink-faint: #94a3b8;      /* placeholders, disabled */
+  --ink: #212529;                        /* body text */
+  --ink-muted: rgba(33, 37, 41, 0.6);    /* labels, secondary text */
+  --ink-faint: rgba(33, 37, 41, 0.4);    /* placeholders, disabled */
 
-  --primary: #334155;        /* slate — buttons, sidebar */
-  --primary-hover: #1e293b;
+  --primary: #6f42c1;
+  --primary-hover: #5a34a0;
   --primary-ink: #ffffff;
 
-  --accent: #d97706;         /* amber — active nav, focus, primary action */
-  --accent-hover: #b45309;
-  --accent-soft: #fef3c7;
+  /* Active nav, links, focus ring and the primary button all share the brand
+     purple — one colour means "this is actionable" throughout. */
+  --accent: #6f42c1;
+  --accent-hover: #5a34a0;
+  --accent-soft: #f0eaf9;
   --accent-ink: #ffffff;
 
-  --positive: #15803d;       /* they owe us */
-  --positive-soft: #dcfce7;
-  --negative: #b91c1c;       /* we owe them */
-  --negative-soft: #fee2e2;
+  --positive: #198754;       /* paid / cleared / they owe us */
+  --positive-soft: #e6f2ec;
+  --negative: #dc3545;       /* payable / overdue / we owe them */
+  --negative-soft: #fbe9eb;
 
-  --ring: #d97706;
+  --info: #007bff;           /* secondary — partial / settled / informational */
+  --info-soft: #e6f1ff;
+  --warning: #997404;        /* see extension note above */
+  --warning-soft: #fff6da;
+  --teal: #17a2b8;
+  --cyan: #00cccc;
+
+  --ring: #6f42c1;
+
+  /* Shape & elevation, applied to cards. */
+  --radius-card: 0.75rem;
+  --shadow-card: 0 1px 2px 0 rgba(0, 0, 0, 0.05);
 }
 
+/*
+  No dark palette ships with Loom Ledger, so this is derived from it: the same
+  purple lifted for contrast against dark panels, with the semantic colours
+  brightened to stay legible. Light mode remains the reference.
+*/
 .dark {
-  --surface: #0f172a;
-  --panel: #1e293b;
-  --panel-raised: #273549;
-  --border: #334155;
-  --border-strong: #475569;
+  --surface: #131417;
+  --panel: #1b1d21;
+  --panel-raised: #23262b;
+  --border: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.18);
 
-  --ink: #f1f5f9;
-  --ink-muted: #94a3b8;
-  --ink-faint: #64748b;
+  --ink: #f1f3f5;
+  --ink-muted: rgba(241, 243, 245, 0.65);
+  --ink-faint: rgba(241, 243, 245, 0.45);
 
-  --primary: #475569;
-  --primary-hover: #64748b;
-  --primary-ink: #f8fafc;
+  --primary: #8b63d6;
+  --primary-hover: #a184e0;
+  --primary-ink: #ffffff;
 
-  --accent: #f59e0b;
-  --accent-hover: #fbbf24;
-  --accent-soft: #422006;
-  --accent-ink: #1c1917;
+  --accent: #a98eda;
+  --accent-hover: #c0abe6;
+  --accent-soft: #2a2135;
+  --accent-ink: #17121f;
 
   --positive: #4ade80;
-  --positive-soft: #052e16;
+  --positive-soft: #10251a;
   --negative: #f87171;
-  --negative-soft: #450a0a;
+  --negative-soft: #2c1417;
 
-  --ring: #f59e0b;
+  --info: #4da3ff;
+  --info-soft: #10203a;
+  --warning: #ffc107;
+  --warning-soft: #2e2410;
+  --teal: #3dc4d8;
+  --cyan: #00cccc;
+
+  --ring: #a98eda;
+
+  --shadow-card: 0 1px 2px 0 rgba(0, 0, 0, 0.4);
 }
 
 @theme inline {
@@ -94,6 +131,15 @@
   --color-positive-soft: var(--positive-soft);
   --color-negative: var(--negative);
   --color-negative-soft: var(--negative-soft);
+
+  --color-info: var(--info);
+  --color-info-soft: var(--info-soft);
+  --color-warning: var(--warning);
+  --color-warning-soft: var(--warning-soft);
+  --color-teal: var(--teal);
+  --color-cyan: var(--cyan);
+
+  --radius-card: var(--radius-card);
 
   --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
   --font-mono: var(--font-mono-stack), ui-monospace, monospace;
@@ -159,8 +205,16 @@ button {
     --ink-muted: #000000;
     --ink-faint: #000000;
     --positive: #000000;
+    --positive-soft: #ffffff;
     --negative: #000000;
+    --negative-soft: #ffffff;
     --accent: #000000;
+    --accent-soft: #ffffff;
+    --info: #000000;
+    --info-soft: #ffffff;
+    --warning: #000000;
+    --warning-soft: #ffffff;
+    --shadow-card: none;
   }
 
   body {

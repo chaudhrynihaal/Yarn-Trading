@@ -13,7 +13,7 @@
 //    touched a balance is ever physically removed. All queries must filter on
 //    `deletedAt: null`.
 //
-// 4. LEDGER SIGN CONVENTION (identical for Party, Weaving and Broker):
+// 4. LEDGER SIGN CONVENTION (identical for Party, Weaving and Supplier):
 //       balance = SUM(debitPaisa) - SUM(creditPaisa)
 //       balance > 0  =>  THEY OWE US        (shown green)
 //       balance < 0  =>  WE OWE THEM        (shown red)
@@ -82,7 +82,7 @@ model Settings {
 // as round(dispatchMeters * 1.5) paisa.
 
 // ---------------------------------------------------------------------------
-// MASTER DATA — the three account types that carry a ledger
+// MASTER DATA — the two account types that carry a ledger
 // ---------------------------------------------------------------------------
 
 /// A weaving unit (loom owner) that produces fabric for the business.
@@ -108,6 +108,7 @@ model Weaving {
   deletedAt DateTime?
 
   lots          Lot[]
+  qualities     WeavingQuality[]
   ledgerEntries LedgerEntry[]
   cashbook      CashbookEntry[]
 
@@ -141,11 +142,15 @@ model Party {
   @@index([deletedAt])
 }
 
-/// An agent/broker who receives commission and checkry. Chosen per deal.
-model Broker {
+/// A yarn supplier the business sometimes buys on credit from. Carries a
+/// ledger balance the same way a Party or Weaving does — a third account
+/// type, same sign convention. A supplier is typically a creditor, so its
+/// balance is usually negative ("we owe them").
+model Supplier {
   id      String @id @default(cuid())
   name    String
-  phone   String @default("")
+  contact String @default("")
+  address String @default("")
   notes   String @default("")
 
   openingBalancePaisa Int      @default(0)
@@ -157,7 +162,7 @@ model Broker {
   updatedAt DateTime  @updatedAt
   deletedAt DateTime?
 
-  deals         Deal[]
+  yarnPurchases YarnPurchase[]
   ledgerEntries LedgerEntry[]
   cashbook      CashbookEntry[]
 
@@ -208,6 +213,142 @@ model Lot {
 }
 
 // ---------------------------------------------------------------------------
+// CONVERSION — job-work settlement with a weaving unit: yarn bought and given
+// to them, fabric received back, and what they're owed for the labor.
+//
+// This is entirely separate from Deal/PakkiParchi below, which is about
+// dispatching finished fabric TO A PARTY and billing them. Conversion is
+// about the weaving unit's own economics: yarn in, fabric out, weaver paid.
+// ---------------------------------------------------------------------------
+
+/// One fabric width/quality produced by a weaving, e.g. "63 inch". Holds the
+/// yield and settlement constants for that quality, snapshotted onto each
+/// YarnPurchase/ConversionLot at save time so later changes never rewrite
+/// history.
+model WeavingQuality {
+  id        String  @id @default(cuid())
+  weavingId String
+  weaving   Weaving @relation(fields: [weavingId], references: [id])
+
+  name String // "63 inch", "42 inch"
+
+  /// Meters of fabric one bag of each yarn type is expected to yield.
+  /// The client's own reference sheet derives this via a formula
+  /// (totalWeight/20/count*1.0936) whose constants are not understood even by
+  /// the client, so rather than replicate an opaque calculation this app
+  /// stores the resulting yield directly as a configured number per quality
+  /// per yarn type. See src/lib/yarn.ts.
+  tanaMetersPerBag Float @default(0)
+  banaMetersPerBag Float @default(0)
+  doraMetersPerBag Float @default(0)
+
+  /// Settlement constants for this quality's conversion lots. Named
+  /// distinctly from Settings.commissionPercent / Deal.commissionPercentUsed
+  /// on purpose — that is a different rate on the party-sale side of the
+  /// business, not this one.
+  conversionCommissionPercent Float @default(1.0)
+  checkryPaisaPerMeterX1000   Int   @default(0)
+  overheadPaisaPerMeter       Int   @default(0)
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  yarnPurchases  YarnPurchase[]
+  conversionLots ConversionLot[]
+
+  @@unique([weavingId, name])
+  @@index([weavingId, deletedAt])
+}
+
+/// One yarn purchase (TANA/BANA/DORA) for a quality.
+model YarnPurchase {
+  id        String         @id @default(cuid())
+  qualityId String
+  quality   WeavingQuality @relation(fields: [qualityId], references: [id])
+
+  date DateTime
+  /// Supplier's own delivery/order reference. Free text, not app-numbered.
+  doNo String @default("")
+
+  /// TANA (warp) | BANA (weft) | DORA (binding thread)
+  yarnType String
+
+  bags            Float
+  ratePaisaPerBag Int
+
+  /// Set when this yarn was bought on credit — posts a ledger credit to the
+  /// supplier. Left null when paid in cash on the spot.
+  supplierId String?
+  supplier   Supplier? @relation(fields: [supplierId], references: [id])
+
+  /// Snapshotted from WeavingQuality at save time.
+  metersPerBagUsed Float
+
+  amountPaisa       Int   // ratePaisaPerBag * bags
+  estMeters         Float // metersPerBagUsed * bags
+  costPaisaPerMeter Int   // round(amountPaisa / estMeters), 0 if estMeters is 0
+
+  notes String @default("")
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  ledgerEntries LedgerEntry[]
+
+  @@index([qualityId, deletedAt])
+  @@index([qualityId, yarnType, deletedAt])
+}
+
+/// One dispatch-to-weaver / receive-back settlement cycle for a quality.
+model ConversionLot {
+  id        String         @id @default(cuid())
+  qualityId String
+  quality   WeavingQuality @relation(fields: [qualityId], references: [id])
+
+  date DateTime
+  /// Weaver's own bill reference. Free text, not app-numbered.
+  billNo String @default("")
+
+  receiveMeters   Float
+  rejectionMeters Float @default(0)
+  /// "L/K" in the client's own sheet — meaning unknown even to the client,
+  /// kept as a literal label rather than guessing a translation.
+  lkMeters Float @default(0)
+
+  /// receiveMeters - rejectionMeters - lkMeters, floored at 0. Stored so
+  /// historic rows survive formula changes.
+  netMeters Float
+
+  /// Rate PAID TO THE WEAVER for this job-work — an expense, never a sale
+  /// price to a party. Do not confuse with Deal.ratePaisa despite the
+  /// similar shape.
+  ratePaisaPerMeter Int
+  amountPaisa       Int // ratePaisaPerMeter * netMeters
+
+  /// Snapshotted from WeavingQuality at settle time.
+  commissionPercentUsed         Float
+  checkryPaisaPerMeterX1000Used Int
+  overheadPaisaPerMeterUsed     Int
+
+  commissionPaisa  Int // conversionCommissionPercent% of amountPaisa
+  checkryPaisa     Int // checkry rate * receiveMeters (gross, not net)
+  finalAmountPaisa Int // amountPaisa - commissionPaisa - checkryPaisa
+  overheadPaisa    Int // overheadPaisaPerMeter * netMeters
+
+  notes String @default("")
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  ledgerEntries LedgerEntry[]
+
+  @@index([qualityId, deletedAt])
+}
+
+// ---------------------------------------------------------------------------
 // DEALS — one dispatch from a lot to a party, with its own 15-day cycle
 // ---------------------------------------------------------------------------
 
@@ -223,10 +364,6 @@ model Deal {
   partyId String
   party   Party  @relation(fields: [partyId], references: [id])
 
-  /// Set when commission/checkry are recorded at settlement time.
-  brokerId String?
-  broker   Broker? @relation(fields: [brokerId], references: [id])
-
   // --- Dispatch (day 0) ---
   dispatchDate   DateTime
   dispatchMeters Float
@@ -240,8 +377,11 @@ model Deal {
   rejectionMeters Float     @default(0)
   settledAt       DateTime?
 
-  /// Rate snapshots taken at settlement so later rate changes never alter a
-  /// settled deal.
+  /// Commission and checkry: business expense figures recorded at settlement
+  /// for the record. Not paid to any tracked counterparty and not posted to
+  /// any ledger — purely descriptive values kept against the deal.
+  /// Rates are snapshotted so later changes to the defaults never alter a
+  /// deal that has already been settled.
   commissionPercentUsed    Float? // e.g. 1.0
   checkryPaisaPerMeterX1000 Int?  // e.g. 1500 = 1.5 paisa/m, see src/lib/rates.ts
 
@@ -321,16 +461,24 @@ model CashbookEntry {
   amountPaisa Int
   narration   String @default("")
 
+  /// Optional per-transaction credit terms, shown as their own Books columns.
+  /// Manually set — there is no automatic overdue computation, matching how
+  /// the client's own reference sheet left these blank rather than derive
+  /// them from a rule.
+  dueDate DateTime?
+  /// PENDING | PAID | OVERDUE — see CASHBOOK_STATUSES in src/lib/enums.ts.
+  status String?
+
   // At most ONE counterparty may be set. When one is, a matching LedgerEntry is
   // written in the same transaction so the ledger never drifts from the
   // cashbook. A row with no counterparty is a pure cash movement
   // (e.g. office expense) and affects only the cash position.
-  partyId   String?
-  party     Party?   @relation(fields: [partyId], references: [id])
-  weavingId String?
-  weaving   Weaving? @relation(fields: [weavingId], references: [id])
-  brokerId  String?
-  broker    Broker?  @relation(fields: [brokerId], references: [id])
+  partyId    String?
+  party      Party?    @relation(fields: [partyId], references: [id])
+  weavingId  String?
+  weaving    Weaving?  @relation(fields: [weavingId], references: [id])
+  supplierId String?
+  supplier   Supplier? @relation(fields: [supplierId], references: [id])
 
   /// Set when this payment relates to a specific deal.
   dealId String?
@@ -361,22 +509,22 @@ model CashbookEntry {
 }
 
 // ---------------------------------------------------------------------------
-// LEDGER — one table serving Party, Weaving and Broker accounts
+// LEDGER — one table serving Party and Weaving accounts
 // ---------------------------------------------------------------------------
 
 model LedgerEntry {
   id   String   @id @default(cuid())
   date DateTime
 
-  /// PARTY | WEAVING | BROKER — indicates which FK below is populated.
+  /// PARTY | WEAVING | SUPPLIER — indicates which FK below is populated.
   accountType String
 
-  partyId   String?
-  party     Party?   @relation(fields: [partyId], references: [id])
-  weavingId String?
-  weaving   Weaving? @relation(fields: [weavingId], references: [id])
-  brokerId  String?
-  broker    Broker?  @relation(fields: [brokerId], references: [id])
+  partyId    String?
+  party      Party?    @relation(fields: [partyId], references: [id])
+  weavingId  String?
+  weaving    Weaving?  @relation(fields: [weavingId], references: [id])
+  supplierId String?
+  supplier   Supplier? @relation(fields: [supplierId], references: [id])
 
   // Exactly one of these is non-zero. See sign convention at top of file.
   debitPaisa  Int @default(0)
@@ -384,7 +532,8 @@ model LedgerEntry {
 
   narration String @default("")
 
-  /// OPENING | CASHBOOK | DEAL_DISPATCH | SETTLEMENT | PAKKI_PARCHI | MANUAL
+  /// OPENING | CASHBOOK | DEAL_DISPATCH | SETTLEMENT | PAKKI_PARCHI |
+  /// CONVERSION_LOT | YARN_PURCHASE | MANUAL
   /// Entries that are not MANUAL are system-generated from the linked source
   /// and must be corrected by editing that source, not the ledger row.
   sourceType String
@@ -393,6 +542,10 @@ model LedgerEntry {
   cashbookEntry   CashbookEntry? @relation(fields: [cashbookEntryId], references: [id])
   dealId          String?
   deal            Deal?          @relation(fields: [dealId], references: [id])
+  conversionLotId String?
+  conversionLot   ConversionLot? @relation(fields: [conversionLotId], references: [id])
+  yarnPurchaseId  String?
+  yarnPurchase    YarnPurchase?  @relation(fields: [yarnPurchaseId], references: [id])
 
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
@@ -401,7 +554,7 @@ model LedgerEntry {
   @@index([accountType, date])
   @@index([partyId, deletedAt])
   @@index([weavingId, deletedAt])
-  @@index([brokerId, deletedAt])
+  @@index([supplierId, deletedAt])
 }
 
 // ---------------------------------------------------------------------------

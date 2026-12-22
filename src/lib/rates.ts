@@ -3,9 +3,11 @@ import { meterValuePaisa } from "./money";
 /**
  * Deal charge calculations — commission and checkry.
  *
- * Both are recorded at settlement time (around day 15) and are payable to the
- * broker chosen for that deal. The rates in force are snapshotted onto the deal
- * row, so changing the defaults later never rewrites a settled deal.
+ * Both are recorded at settlement time (around day 15) as plain business
+ * expense figures against the deal. They are not paid to any tracked
+ * counterparty and are not posted to any ledger — purely descriptive. The
+ * rates in force are snapshotted onto the deal row, so changing the defaults
+ * later never rewrites a deal that has already been settled.
  */
 
 /** Default: 1% of the net meter value. */
@@ -26,7 +28,7 @@ export function netMeters(dispatchMeters: number, rejectionMeters: number): numb
 }
 
 /**
- * Commission payable to the broker.
+ * Commission expense for the deal.
  *
  * ─────────────────────────────────────────────────────────────────────────────
  * ASSUMPTION TO CONFIRM WITH THE CLIENT
@@ -47,7 +49,7 @@ export function commissionPaisa(
 }
 
 /**
- * Checkry payable to the broker: charged on DISPATCH meters (not net meters),
+ * Checkry expense for the deal: charged on DISPATCH meters (not net meters),
  * because the checking work is done on everything that was sent.
  */
 export function checkryPaisa(
@@ -87,7 +89,7 @@ export function computeSettlement(input: {
     ),
     commissionPaisa: commission,
     checkryPaisa: checkry,
-    /** Total owed to the broker for this deal. */
-    brokerPayablePaisa: commission + checkry,
+    /** Total commission + checkry expense recorded against this deal. */
+    totalChargesPaisa: commission + checkry,
   };
 }

@@ -1,31 +1,32 @@
 "use client";
 
-import { saveBrokerAction } from "@/app/actions/accounts";
+import { saveSupplierAction } from "@/app/actions/suppliers";
 import { ActionForm } from "@/components/action-form";
 import { Field, Input, Textarea } from "@/components/ui";
 import { paisaToRupees } from "@/lib/money";
 import { toDateInput } from "@/lib/form";
 
-export type BrokerFormValues = {
+export type SupplierFormValues = {
   id?: string;
   name: string;
-  phone: string;
+  contact: string;
+  address: string;
   notes: string;
   openingBalancePaisa: number;
   openingBalanceDate: Date;
 };
 
-export function BrokerForm({ value }: { value?: BrokerFormValues }) {
+export function SupplierForm({ value }: { value?: SupplierFormValues }) {
   const isEdit = Boolean(value?.id);
 
   return (
     <ActionForm
-      action={saveBrokerAction}
-      submitLabel={isEdit ? "Save changes" : "Add broker"}
+      action={saveSupplierAction}
+      submitLabel={isEdit ? "Save changes" : "Add supplier"}
     >
       {value?.id ? <input type="hidden" name="id" value={value.id} /> : null}
 
-      <Field label="Broker name" htmlFor="name">
+      <Field label="Supplier name" htmlFor="name">
         <Input
           id="name"
           name="name"
@@ -35,15 +36,21 @@ export function BrokerForm({ value }: { value?: BrokerFormValues }) {
         />
       </Field>
 
-      <Field label="Phone" htmlFor="phone">
-        <Input id="phone" name="phone" defaultValue={value?.phone ?? ""} />
-      </Field>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Field label="Contact" htmlFor="contact">
+          <Input id="contact" name="contact" defaultValue={value?.contact ?? ""} />
+        </Field>
+
+        <Field label="Address" htmlFor="address">
+          <Input id="address" name="address" defaultValue={value?.address ?? ""} />
+        </Field>
+      </div>
 
       <div className="grid gap-3 sm:grid-cols-2">
         <Field
           label="Opening balance (Rs)"
           htmlFor="openingBalance"
-          hint="Negative if you already owe the broker."
+          hint="Negative if you already owe this supplier."
         >
           <Input
             id="openingBalance"

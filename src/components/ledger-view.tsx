@@ -20,10 +20,10 @@ import { PrintButton } from "./print-button";
 import { PrintHeader } from "./print-header";
 
 /**
- * Shared statement view for the Party, Weaving and Broker ledgers.
+ * Shared statement view for the Party and Weaving ledgers.
  *
- * All three read the same way and follow the same sign convention, so they run
- * off one component — the only differences are which accounts are listed and
+ * Both read the same way and follow the same sign convention, so they run off
+ * one component — the only differences are which accounts are listed and
  * where "Add account" points.
  */
 
@@ -58,12 +58,12 @@ const CONFIG: Record<
     noun: "weaving",
     defaultFormat: "t-account",
   },
-  BROKER: {
-    title: "Broker Ledger",
-    basePath: "/ledgers/broker",
-    detailPath: "/brokers",
-    newPath: "/brokers",
-    noun: "broker",
+  SUPPLIER: {
+    title: "Supplier Ledger",
+    basePath: "/ledgers/supplier",
+    detailPath: "/suppliers",
+    newPath: "/suppliers/new",
+    noun: "supplier",
     defaultFormat: "t-account",
   },
 };
@@ -287,31 +287,21 @@ function FormatLink({
 }
 
 async function listAccounts(accountType: AccountType) {
+  const key =
+    accountType === "PARTY" ? "partyId" : accountType === "WEAVING" ? "weavingId" : "supplierId";
+
   const [records, movement] = await Promise.all([
     accountType === "PARTY"
       ? db.party.findMany({ where: { deletedAt: null }, orderBy: { name: "asc" } })
       : accountType === "WEAVING"
         ? db.weaving.findMany({ where: { deletedAt: null }, orderBy: { name: "asc" } })
-        : db.broker.findMany({ where: { deletedAt: null }, orderBy: { name: "asc" } }),
+        : db.supplier.findMany({ where: { deletedAt: null }, orderBy: { name: "asc" } }),
     db.ledgerEntry.groupBy({
-      by: [
-        accountType === "PARTY"
-          ? "partyId"
-          : accountType === "WEAVING"
-            ? "weavingId"
-            : "brokerId",
-      ],
+      by: [key],
       where: { deletedAt: null, accountType },
       _sum: { debitPaisa: true, creditPaisa: true },
     }),
   ]);
-
-  const key =
-    accountType === "PARTY"
-      ? "partyId"
-      : accountType === "WEAVING"
-        ? "weavingId"
-        : "brokerId";
 
   const moved = new Map<string, number>();
   for (const row of movement) {

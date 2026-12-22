@@ -11,7 +11,7 @@ import type { AccountType } from "./enums";
  * time an edit or a soft delete is missed; recomputing from the ledger means
  * the number on screen is always the sum of the rows the user can see.
  *
- * The opening balance lives on the master record (Party/Weaving/Broker) and is
+ * The opening balance lives on the master record (Party/Weaving) and is
  * NOT duplicated as a ledger row — ledger views render it as a synthetic first
  * line instead. This keeps one source of truth for the opening figure.
  *
@@ -47,7 +47,7 @@ async function ledgerMovement(
       ? "partyId"
       : accountType === "WEAVING"
         ? "weavingId"
-        : "brokerId";
+        : "supplierId";
 
   const rows = await db.ledgerEntry.groupBy({
     by: [key],
@@ -94,17 +94,29 @@ export async function partiesWithBalances(): Promise<
   }));
 }
 
-export async function brokersWithBalances(): Promise<AccountWithBalance[]> {
-  const [brokers, movement] = await Promise.all([
-    db.broker.findMany({ where: LIVE, orderBy: { name: "asc" } }),
-    ledgerMovement("BROKER"),
+export async function suppliersWithBalances(): Promise<
+  (AccountWithBalance & { contact: string; address: string })[]
+> {
+  const [suppliers, movement] = await Promise.all([
+    db.supplier.findMany({ where: LIVE, orderBy: { name: "asc" } }),
+    ledgerMovement("SUPPLIER"),
   ]);
 
-  return brokers.map((b) => ({
-    id: b.id,
-    name: b.name,
-    balancePaisa: b.openingBalancePaisa + (movement.get(b.id) ?? 0),
+  return suppliers.map((s) => ({
+    id: s.id,
+    name: s.name,
+    contact: s.contact,
+    address: s.address,
+    balancePaisa: s.openingBalancePaisa + (movement.get(s.id) ?? 0),
   }));
+}
+
+function accountWhereClause(accountType: AccountType, id: string) {
+  return accountType === "PARTY"
+    ? { partyId: id }
+    : accountType === "WEAVING"
+      ? { weavingId: id }
+      : { supplierId: id };
 }
 
 /** Balance for a single account, including its opening figure. */
@@ -117,17 +129,13 @@ export async function accountBalance(
       ? (await db.party.findUnique({ where: { id } }))?.openingBalancePaisa
       : accountType === "WEAVING"
         ? (await db.weaving.findUnique({ where: { id } }))?.openingBalancePaisa
-        : (await db.broker.findUnique({ where: { id } }))?.openingBalancePaisa;
+        : (await db.supplier.findUnique({ where: { id } }))?.openingBalancePaisa;
 
   const agg = await db.ledgerEntry.aggregate({
     where: {
       ...LIVE,
       accountType,
-      ...(accountType === "PARTY"
-        ? { partyId: id }
-        : accountType === "WEAVING"
-          ? { weavingId: id }
-          : { brokerId: id }),
+      ...accountWhereClause(accountType, id),
     },
     _sum: { debitPaisa: true, creditPaisa: true },
   });
